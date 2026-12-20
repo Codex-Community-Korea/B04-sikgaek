@@ -1,8 +1,10 @@
 extends RefCounted
 
 # All route coordinates are in metres: X across the slope, Y downhill.
-const ROCK = preload("res://roche17/roche.gltf")
+
+const OUTCROP_SCAN = preload("res://roche17/roche.gltf")
 const SURFACE = preload("res://roche17/stone.gdshader")
+const BED_DEPTH = 0.129
 const SPACING = 0.56
 const COUNT = 210
 const FOREST = 70 * SPACING
@@ -16,7 +18,15 @@ const STABLE = 0
 const LOOSE = 1
 const WET = 2
 const MOSS = 3
-const LEAVES = 4
+const BLOCK = 4
+# Distance and bank occupied by an outcrop. The clear side alternates.
+const OUTCROPS = [Vector2(6,1),Vector2(23,-1),Vector2(51,1),Vector2(75,-1),Vector2(99,1)]
+
+static func detour(d: float) -> float:
+	for rock in OUTCROPS:
+		if absf(d-rock.x)<4.3:
+			return -rock.y*0.78*(1.0-smoothstep(0.9,4.3,absf(d-rock.x)))
+	return 0.0
 
 # Forward distance and lateral offset. Unequal turns separated by straight runs.
 const BENDS = [
@@ -49,29 +59,41 @@ static func pitch(d: float) -> float:
 class Stone:
 	var point: Vector2
 	var kind: int
+	# Signed lateral slope. Zero leaves the original tread intact.
+	var cut_slope := 0.0
+	var cut_start := 0.0
 	var node: MeshInstance3D
-	var rest: Basis
-	var half_size: Vector2
-	var yaw: float
-	var extent: float
+	var boundary: PackedVector2Array
+	var triangles = TriangleMesh.new()
+	var extent = 0.0
 
 	func edge_fraction(p: Vector2) -> float:
-		return ((p-point).rotated(-yaw)/half_size).length()
+		var fraction = 0.0
+		for i in boundary.size():
+			var a = boundary[i-1]
+			var edge = boundary[i]-a
+			fraction = maxf(fraction,edge.cross(p-point)/edge.cross(a))
+		return fraction
 
 var stones: Array[Stone] = []
 var steps: Array[int] = []
 var start: Array[int] = []
 var moving: Array[Stone] = []
-var mesh: Mesh
-var triangles = TriangleMesh.new()
+
+var outcrop_mesh: Mesh
+var outcrop_material = ShaderMaterial.new()
 var palette = []
 var shade = PlaneMesh.new()
 var rng = RandomNumberGenerator.new()
+var cut_rng = RandomNumberGenerator.new()
 
 static func slope(p:Vector2) -> Vector3:
 	return Vector3(p.x, height(p.y), -p.y)
 
 static func center(d: float) -> float:
+	return spine(d)+detour(d)
+
+static func spine(d: float) -> float:
 	for i in range(1,BENDS.size()):
 		var a = BENDS[i-1]
 		var b = BENDS[i]
@@ -83,7 +105,14 @@ static func heading(d: float) -> float:
 	return atan((center(d+0.9)-center(d-0.3))/1.2)
 
 func build_materials():
-	for color in ["e2dce1","c4c7d2","d7d5d4","fff0d8","dabda2","b6b6bc","e6e3d1","f6ab62","77a4cf","d0d4a2","e0c89f"]:
+	var source = OUTCROP_SCAN.instantiate()
+	outcrop_mesh = source.find_children("*","MeshInstance3D",true,false)[0].mesh
+	source.free()
+	outcrop_material.shader = preload("res://roche17/outcrop.gdshader")
+	outcrop_material.set_shader_parameter("granite",preload("res://roche17/granite.jpg"))
+	outcrop_material.set_shader_parameter("relief",preload("res://roche17/relief.png"))
+	outcrop_material.set_shader_parameter("grain",preload("res://textures/mossy_rock_diff_1k.jpg"))
+	for color in ["c5bfb3","b5b2ab","cac7bd","d1c6b6","bfb19e","aaa9a4","c9c4b5","b29a80","b1b3ae","b8b7a3"]:
 		var mat = ShaderMaterial.new()
 		mat.shader = SURFACE
 		mat.set_shader_parameter("scan",preload("res://roche17/granite.jpg"))
@@ -93,9 +122,7 @@ func build_materials():
 		if palette.size()==8:
 			mat.set_shader_parameter("moisture",1.0)
 		if palette.size()==9:
-			mat.set_shader_parameter("moss",0.95)
-		if palette.size()==10:
-			mat.set_shader_parameter("leaves",true)
+			mat.set_shader_parameter("moss",0.65)
 		palette.append(mat)
 	var radial = GradientTexture2D.new()
 	radial.fill = GradientTexture2D.FILL_RADIAL
@@ -112,81 +139,64 @@ func build_materials():
 
 func build(parent:Node3D):
 	rng.seed = 15439
-	var source = ROCK.instantiate()
-	mesh = source.find_children("*","MeshInstance3D",true,false)[0].mesh
-	source.free()
-	# All visual instances and casts share a single acceleration structure.
-	triangles.create_from_faces(mesh.get_faces())
+	# Shape variations must not change the walking route or its materials.
+	cut_rng.seed = 3091
 	build_materials()
-	# Separate shuffled decks keep each section close to its design ratios.
 	var decks = [[],[],[]]
 	for side in [-1,1]:
-		start.append(place(parent,Vector2(0.31*side,0),Vector2(0.76,0.72),STABLE))
-	# Only the alternating footholds follow the walking cadence.
+		start.append(seed_stone(Vector2(0.27*side,0),STABLE))
 	for row in range(1,COUNT+1):
 		var side = 1 if row%2 else -1
 		var last = row==COUNT
-		var z = row*SPACING
+		var d = row*SPACING
 		if not last:
-			z += rng.randf_range(-0.09,0.09)
-		var offset = side*(0.3 if last else rng.randf_range(0.14,0.32))
-		var p = Vector2(center(z)+offset,z)
-		var size = Vector2(rng.randf_range(0.65,1.06),rng.randf_range(0.61,0.91))
-		var zone = section(z)
+			d += rng.randf_range(-0.045,0.045)
+		var offset = side*(0.26 if last else rng.randf_range(0.15,0.235))
+		var zone = section(d)
 		var kind = STABLE
 		if not last and row>8:
 			kind = STORM_STEPS[(row-130)%20] if zone==2 else draw_kind(decks[zone],zone)
-		steps.append(place(parent,p,size,kind,row>=55 and row<70))
+		steps.append(seed_stone(Vector2(center(d)+offset,d),kind))
 		if last:
-			steps.append(place(parent,Vector2(center(z)-offset,z),Vector2(0.68,0.74),STABLE))
-	fill_gaps(parent,decks)
-	build_gravel(parent)
-
-# Pack large rocks first, then fit smaller stones in the remaining pockets.
-# Metre-wide bins limit spacing checks to nearby stones.
-func fill_gaps(parent: Node3D, decks: Array):
-	var bins = {}
-	for s in stones:
-		var key = floori(s.point.y)
-		if not bins.has(key):
-			bins[key] = []
-		bins[key].append(s)
+			steps.append(seed_stone(Vector2(center(d)-offset,d),STABLE))
+	for rock in OUTCROPS:
+		seed_stone(Vector2(spine(rock.x)+rock.y*0.47,rock.x),BLOCK)
 	var banks = FastNoiseLite.new()
 	banks.seed = 901
-	banks.frequency = 0.19
-	for pass_id in 3:
-		for attempt in [1700,3400,4800][pass_id]:
-			var d = rng.randf_range(-0.55,FINISH+0.12)
-			var side = 1 if rng.randf()<0.5 else -1
-			var width = 1.37+0.35*banks.get_noise_2d(d,side*16.0)
-			var p = Vector2(center(d)+side*rng.randf()*width,d)
-			var radius = rng.randf_range([0.39,0.26,0.15][pass_id],[0.61,0.43,0.29][pass_id])
-			if not fits(p,radius,bins):
-				continue
-			var size = Vector2(radius*2.52,radius*rng.randf_range(1.92,2.52))
-			var idx = place(parent,p,size,draw_kind(decks[section(d)],section(d)))
-			var key = floori(d)
-			if not bins.has(key):
-				bins[key] = []
-			bins[key].append(stones[idx])
+	banks.frequency = 0.21
+	for attempt in 2900:
+		var d = rng.randf_range(-0.45,FINISH+0.1)
+		var side = 1 if rng.randf()<0.5 else -1
+		var width = 1.17+0.36*banks.get_noise_2d(d,side*16.0)
+		var p = Vector2(spine(d)+side*rng.randf()*width,d)
+		var spacing = rng.randf_range(0.38,0.73)
+		if clear_site(p,spacing):
+			seed_stone(p,draw_kind(decks[section(d)],section(d)))
+	for s in stones:
+		build_stone(parent,s)
 
-func fits(p: Vector2, radius: float, bins: Dictionary) -> bool:
-	var key = floori(p.y)
-	for k in range(key-1,key+2):
-		if not bins.has(k):
+func seed_stone(p: Vector2, kind: int) -> int:
+	var s = Stone.new()
+	s.point = p
+	s.kind = kind
+	stones.append(s)
+	return stones.size()-1
+
+func clear_site(p: Vector2, spacing: float) -> bool:
+	for s in stones:
+		if absf(s.point.y-p.y)>1.6:
 			continue
-		for other in bins[k]:
-			var limit = 0.585*(radius+other.half_size.x)
-			if p.distance_squared_to(other.point)<limit*limit:
-				return false
+		var limit = 1.53 if s.kind==BLOCK else spacing
+		if s.point.distance_squared_to(p)<limit*limit:
+			return false
 	return true
 
 const STORM_STEPS = [
 	STABLE,WET,WET,MOSS,STABLE,WET,WET,WET,STABLE,LOOSE,
-	STABLE,WET,WET,LEAVES,MOSS,WET,WET,WET,STABLE,LOOSE
+	STABLE,WET,WET,STABLE,MOSS,WET,WET,WET,STABLE,LOOSE
 ]
-# Counts per 20 stones in STABLE, LOOSE, WET, MOSS, LEAVES order.
-const MIX = [[14,2,0,3,1],[7,2,0,6,5],[5,2,10,2,1]]
+# Counts per 20 stones in STABLE, LOOSE, WET, MOSS order.
+const MIX = [[15,2,0,3],[12,2,0,6],[6,2,10,2]]
 
 func draw_kind(deck: Array, zone: int) -> int:
 	if deck.is_empty():
@@ -195,82 +205,210 @@ func draw_kind(deck: Array, zone: int) -> int:
 				deck.append(kind)
 	return deck.pop_at(rng.randi_range(0,deck.size()-1))
 
-func build_gravel(parent):
-	var small_scan = preload("res://roche17/pebble.gltf").instantiate()
-	var gravel_mesh = small_scan.find_children("*","MeshInstance3D",true,false)[0].mesh
-	small_scan.free()
-	# Split the gravel by route section, so hidden sections cost no draw calls.
-	var gravel_rng = RandomNumberGenerator.new()
-	gravel_rng.seed = 98
-	for k in 4:
-		var gravel = gravel_mesh.duplicate()
-		gravel.surface_set_material(0,palette[[1,3,4,5][k]])
-		for chunk in ceili((FINISH + 2.0)/2.5):
-			var batch = MultiMesh.new()
-			batch.transform_format = MultiMesh.TRANSFORM_3D
-			batch.mesh = gravel
-			batch.instance_count = 305
-			for j in batch.instance_count:
-				var d = -1.0+(chunk+gravel_rng.randf())*2.5
-				var pos = slope(Vector2(gravel_rng.randf_range(-1.54,1.54)+center(d),d))
-				var w = lerpf(0.055,0.14,pow(gravel_rng.randf(),1.42))
-				var rot = Vector3(gravel_rng.randf_range(-0.8,0.8),gravel_rng.randf()*TAU,gravel_rng.randf_range(-1,1))
-				var basis = Basis.from_euler(rot)*Basis.from_scale(Vector3(w,w*0.45,w*0.83))
-				batch.set_instance_transform(j,Transform3D(basis,pos-Vector3.UP*0.105))
-			var node = MultiMeshInstance3D.new()
-			node.multimesh = batch
-			node.visibility_range_end = 9.0
-			node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			parent.add_child(node)
+# Clip each footprint to its side of every shared bisector. A weighted
+# outcrop claims extra space. Bevels and motion never extend past this cell.
+func footprint(s: Stone) -> PackedVector2Array:
+	var block = s.kind==BLOCK
+	var reach = 1.23 if block else rng.randf_range(0.43,0.74)
+	var cell = PackedVector2Array()
+	var angle = rng.randf_range(0,TAU)
+	for i in 10:
+		cell.append(Vector2.from_angle(angle+i*TAU/10)*reach)
+	for neighbor in stones:
+		var delta = neighbor.point-s.point
+		if neighbor==s or delta.length_squared()>6.25:
+			continue
+		var weight = 0.52 if block else (-0.52 if neighbor.kind==BLOCK else 0.0)
+		var limit = (delta.length_squared()+weight)*0.5-delta.length()*0.016
+		if limit>=reach*delta.length():
+			continue
+		var clipped = PackedVector2Array()
+		var prev = cell[-1]
+		var a = prev.dot(delta)-limit
+		for curr in cell:
+			var b = curr.dot(delta)-limit
+			if (a>0)!=(b>0):
+				clipped.append(prev.lerp(curr,a/(a-b)))
+			if b<=0:
+				clipped.append(curr)
+			prev = curr
+			a = b
+		cell = clipped
+	# Chip the sharp corners without pushing any point outside the cell.
+	var rim = PackedVector2Array()
+	for i in cell.size():
+		for j in [i-1,(i+1)%cell.size()]:
+			var v = cell[i].lerp(cell[j],rng.randf_range(0.08,0.28))
+			if rim.is_empty() or rim[-1].distance_to(v)>0.008:
+				rim.append(v)
+	return rim
 
-func place(parent, p:Vector2, size:Vector2, kind:int, stair=false) -> int:
-	var s = Stone.new()
-	s.kind = kind
-	s.point = p
-	s.yaw = rng.randf_range(-0.22,0.22) if stair else rng.randf_range(-PI,PI)
-	s.half_size = size*0.5
-	s.extent = maxf(size.x,size.y)
-	var h = rng.randf_range(0.126,0.162)
-	var face = Basis(Vector3.RIGHT,PI*rng.randi_range(0,1))*Basis(Vector3.UP,PI*rng.randi_range(0,1))
-	if rng.randf() < 0.35:
-		face *= Basis(Vector3.FORWARD, PI/2)
-	s.rest = Basis(Vector3.RIGHT,pitch(p.y)*0.65)*Basis(Vector3.UP,s.yaw)*Basis.from_scale(Vector3(s.half_size.x,h,s.half_size.y))*face
+func choose_cut(s: Stone):
+	if s.kind != STABLE or s.point.y < 2.5 or s.point.y > FINISH-1.5 or cut_rng.randf() >= 0.72:
+		return
+	var side := 1.0 if cut_rng.randf() < 0.5 else -1.0
+	var width := 0.0
+	for v in s.boundary:
+		width = maxf(width,side*v.x)
+	if width < 0.19:
+		return
+	s.cut_start = maxf(0.085,width*cut_rng.randf_range(0.35,0.53))
+	var run := width-s.cut_start
+	s.cut_slope = side*minf(cut_rng.randf_range(0.48,0.69),0.115/run)
+
+# Split triangles at the shoulder before lowering one side. This keeps the
+# center flat, gives the break a sharp normal and preserves texture continuity.
+func cut_corner(s: Stone, arrays: Array) -> Array:
+	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+	var uv: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV]
+	var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+	var side := signf(s.cut_slope)
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in range(0,indices.size(),3):
+		for outside in [false,true]:
+			var polygon = []
+			var prev = indices[i+2]
+			for k in 3:
+				var curr = indices[i+k]
+				var a = vertices[prev].x*side-s.cut_start
+				var b = vertices[curr].x*side-s.cut_start
+				if (a>0)!=(b>0):
+					var t = a/(a-b)
+					polygon.append([vertices[prev].lerp(vertices[curr],t),
+						normals[prev].lerp(normals[curr],t),uv[prev].lerp(uv[curr],t)])
+				if (b>0)==outside:
+					polygon.append([vertices[curr],normals[curr],uv[curr]])
+				prev = curr
+			for j in range(2,polygon.size()):
+				for index in [0,j-1,j]:
+					var point: Vector3 = polygon[index][0]
+					var normal: Vector3 = polygon[index][1]
+					if outside:
+						point.y -= maxf(0,point.x*side-s.cut_start)*absf(s.cut_slope)
+						normal.x += s.cut_slope*normal.y
+					surface.set_normal(normal.normalized())
+					surface.set_uv(polygon[index][2])
+					surface.add_vertex(point)
+	surface.index()
+	return surface.commit_to_arrays()
+
+func build_stone(parent: Node3D,s: Stone):
+	var block = s.kind==BLOCK
+	var lift = rng.randf_range(0.85,1.22) if block else rng.randf_range(-0.024,0.028)
+	s.boundary = footprint(s)
 	var obj = MeshInstance3D.new()
-	obj.mesh = mesh
-	var material_id = rng.randi_range(0,6)
-	if kind!=STABLE:
-		material_id = 6+kind
-
-	obj.material_override = palette[material_id]
-	obj.visibility_range_end = 15.0
+	var shadow_width: float
+	if block:
+		# Preserve the tread random stream when replacing the old procedural rock.
+		for i in s.boundary.size()*2:
+			rng.randf()
+		rng.randi_range(0,2)
+		rng.randi_range(0,1)
+		var angle = rng.randf_range(0,TAU)
+		obj.mesh = outcrop_mesh
+		obj.material_override = outcrop_material
+		obj.basis = outcrop_basis(s,angle,lift)
+		obj.position = slope(s.point)+Vector3.UP*0.09
+		shadow_width = s.extent*2.3
+	else:
+		obj.mesh = build_tread(s,lift)
+		obj.material_override = palette[rng.randi_range(0,6) if s.kind==STABLE else 6+s.kind]
+		obj.position = slope(s.point)+Vector3.UP*lift
+		shadow_width = (s.extent-0.35-absf(lift))*2.35
+	s.triangles.create_from_faces(obj.mesh.get_faces())
+	obj.visibility_range_end = 21.0
 	parent.add_child(obj)
 	s.node = obj
-	# Keep the stance point off the shared triangulation vertex at local zero.
-	obj.transform = Transform3D(s.rest,slope(p)+Vector3(0.002,0,-0.003))
-	var top = top_at(s,p)
-	obj.position.y += slope(p).y-top.y+rng.randf_range(-0.045,0.042)
-	if kind==LOOSE:
+	if s.kind==LOOSE:
 		moving.append(s)
 	var shadow = MeshInstance3D.new()
 	shadow.visibility_range_end = 15.0
 	shadow.mesh = shade
-	shadow.position = slope(p)+Vector3.DOWN*0.119
-	shadow.rotation.x = pitch(p.y)
-	shadow.scale = Vector3.ONE*size.length()*1.5
+	shadow.position = slope(s.point)+Vector3.DOWN*0.119
+	shadow.rotation.x = pitch(s.point.y)
+	shadow.scale = Vector3.ONE*shadow_width
 	shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(shadow)
-	stones.append(s)
-	return stones.size()-1
+
+# Rotate the scan onto a different face for each outcrop. Fit its complete
+# silhouette inside the reserved cell so the neighboring steps remain clear.
+func outcrop_basis(s: Stone, angle: float, lift: float) -> Basis:
+	var spin = Basis(Vector3.UP,angle)*Basis(Vector3.RIGHT,s.point.y*0.73)
+	var orientation = Basis.from_scale(Vector3(1.07,1.0,0.96))*spin
+	var fraction := 0.0
+	var peak := 0.0
+	for vertex in outcrop_mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]:
+		var v: Vector3 = orientation*vertex
+		fraction = maxf(fraction,s.edge_fraction(s.point+Vector2(v.x,-v.z)))
+		peak = maxf(peak,v.y)
+	var width = 0.99/fraction
+	var basis = Basis.from_scale(Vector3(width,(lift-0.09)/peak,width))*orientation
+	s.extent = 0.0
+	for vertex in outcrop_mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]:
+		s.extent = maxf(s.extent,(basis*vertex).length())
+	return basis
+
+func build_tread(s: Stone, lift: float) -> ArrayMesh:
+	var d = s.point.y
+	var stair = (d>31 and d<FOREST) or (d>101 and d<108)
+	var vertices = PackedVector3Array([Vector3(0.005,0,0.003)])
+	var indices = PackedInt32Array()
+	var n = s.boundary.size()
+	var grade = tan(pitch(d))*(0.24 if stair else 0.78)
+	for i in n:
+		var v = s.boundary[i]
+		var y = grade*v.y
+		var chip = rng.randf_range(0.014,0.054)
+		var inset = rng.randf_range(0.76,0.93)
+		var lip = Vector3(v.x,y,-v.y)*inset
+		lip.y -= chip*0.55
+		vertices.append(lip)
+		vertices.append(Vector3(v.x,y-chip-0.045,-v.y))
+		vertices.append(Vector3(v.x*0.96,height(d+v.y)-height(d)-lift-0.24,-v.y*0.96))
+		var a = 1+i*3
+		var b = 1+((i+1)%n)*3
+		indices.append_array(PackedInt32Array([0,b,a,a,b,b+1,a,b+1,a+1,a+1,b+1,b+2,a+1,b+2,a+2]))
+		s.extent = maxf(s.extent,v.length())
+	var uv = PackedVector2Array()
+	var tile = Vector2(rng.randi_range(0,2),rng.randi_range(0,1))+Vector2(0.5,0.5)
+	var angle = rng.randf_range(0,TAU)
+	for v in vertices:
+		var planar = Vector2(v.x,v.z).rotated(angle)
+		uv.append((tile+planar*0.43/s.extent)/Vector2(3,2))
+	s.extent += 0.35+absf(lift)
+	var surface = SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in vertices.size():
+		surface.set_uv(uv[i])
+		surface.add_vertex(vertices[i])
+	for i in indices:
+		surface.add_index(i)
+	surface.generate_normals()
+	# Keep a broad, flatter tread above the broken side faces.
+	var arrays = surface.commit_to_arrays()
+	var normals = arrays[Mesh.ARRAY_NORMAL]
+	for i in range(1,vertices.size(),3):
+		normals[i] = normals[i].lerp(normals[0],0.68).normalized()
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	choose_cut(s)
+	if s.cut_slope != 0:
+		arrays = cut_corner(s,arrays)
+	var shape = ArrayMesh.new()
+	shape.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
+	return shape
 
 func update_motion(time:float):
 	for s in moving:
-		s.node.basis = Basis(Vector3.BACK, sin(time*4-s.point.y)*0.095)*s.rest
+		var tilt = sin(time*4-s.point.y)*0.075
+		s.node.basis = Basis(Vector3(1,tilt,0),Vector3.UP,Vector3.BACK)
 
 func top_at(s: Stone,p:Vector2) -> Vector3:
 	var t = s.node.transform
 	var inv = t.affine_inverse()
-	var above = Vector3(p.x,t.origin.y+1,-p.y)
-	var hit = triangles.intersect_ray(inv*above, (inv.basis*Vector3.DOWN).normalized())
+	var above = Vector3(p.x,t.origin.y+s.extent+0.1,-p.y)
+	var hit = s.triangles.intersect_ray(inv*above, (inv.basis*Vector3.DOWN).normalized())
 	return Vector3.INF if hit.is_empty() else t*hit.position
 
 func pick(origin:Vector3, ray:Vector3) -> Dictionary:
@@ -285,7 +423,7 @@ func pick(origin:Vector3, ray:Vector3) -> Dictionary:
 		if t.origin.distance_squared_to(origin+ray*along)>s.extent*s.extent:
 			continue
 		var inv = t.affine_inverse()
-		var hit = triangles.intersect_ray(inv*origin,(inv.basis*ray).normalized())
+		var hit = s.triangles.intersect_ray(inv*origin,(inv.basis*ray).normalized())
 		if hit.is_empty():
 			continue
 		var at = t*hit.position

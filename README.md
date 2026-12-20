@@ -10,7 +10,7 @@
 
 ## 하산 · 하산 경로 미리보기
 
-Godot 4.8에서 [Game/project.godot](Game/project.godot)을 가져온 뒤 F5로 실행합니다. Space로 3분 30초 동안 자동 이동하거나 ↑와 ↓로 직접 이동합니다. 1은 돌길, 2는 고라니 숲길, 3은 비바람 구간, End는 도착 지점입니다. 플레이어와 승패 판정은 아직 없습니다.
+Godot 4.8에서 [Game/project.godot](Game/project.godot)을 열고 F5로 117.6m 하산을 시작합니다. E(오른발)부터 Q(왼발)와 번갈아 누른 채 조준하고 놓아 디딥니다. R로 재시작합니다. 경로만 보려면 Game/inspect.tscn을 열고 F6을 누릅니다.
 
 개발은 Game 폴더에서 진행합니다. [제작 기록, 에셋 출처 및 라이선스](Game/README.md)를 참고하세요.
 
