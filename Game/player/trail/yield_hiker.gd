@@ -3,6 +3,7 @@ extends Node3D
 const Route = preload("res://route.gd")
 const WalkerRig = preload("res://player/rig.gd")
 const WAIT_GAP := 1.36
+const BRUSH_GAP := 0.70
 const SHOULDER_OFFSET := 0.28
 const HIKER_LANE := 0.53
 const APPROACH_SPEED := 2.00
@@ -24,6 +25,17 @@ var lateral := 0.0
 var gait := 0.0
 var clock := 0.0
 var passed_count := 0
+var gesture_done := false
+var gesture_count := 0
+var gesture_time := 0.0
+var gesture_weight := 0.0
+var gesture_side := 1.0
+var gesture_target := Vector3.RIGHT
+var brush_done := false
+var brush_count := 0
+var brush_time := 0.0
+var brush_target := Vector3.ZERO
+var brush_strength := 0.0
 var checked_lane_wait := 0.0
 var active_lane := 0.0
 var last_pass_automatic := false
@@ -156,13 +168,13 @@ func build_turnout_mark(bay: Dictionary) -> MeshInstance3D:
 		var wing_center := origin+direction*float(lane)
 		for along in [-0.105,0.105]:
 			var end := wing_center+Vector2(0.0,float(along))
-			var edge := (tip-end).orthogonal().normalized()*0.011
+			var edge := (tip-end).orthogonal().normalized()*0.021
 			var points := [end-edge,end+edge,tip+edge,end-edge,tip+edge,tip-edge]
 			var face := PackedVector3Array()
 			for point: Vector2 in points:
 				var sampled: Vector3 = route.top_at(rock,point)
 				if sampled.is_finite():
-					face.append(sampled+Vector3.UP*0.007)
+					face.append(sampled+Vector3.UP*0.011)
 			if face.size()!=6:
 				continue
 			for p: Vector3 in face:
@@ -176,7 +188,10 @@ func build_turnout_mark(bay: Dictionary) -> MeshInstance3D:
 	var paint := StandardMaterial3D.new()
 	paint.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	paint.cull_mode = BaseMaterial3D.CULL_DISABLED
-	paint.albedo_color = Color("d7ad59")
+	paint.albedo_color = Color("e3ff46")
+	paint.emission_enabled = true
+	paint.emission = Color("d2ff22")
+	paint.emission_energy_multiplier = 1.05
 	mark.material_override = paint
 	mark.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mark)
@@ -233,6 +248,14 @@ func discover_bay(window: Vector2,player) -> Dictionary:
 	return best
 
 func reset():
+	brush_done = false
+	brush_count = 0
+	brush_time = 0.0
+	brush_strength = 0.0
+	gesture_done = false
+	gesture_count = 0
+	gesture_time = 0.0
+	gesture_weight = 0.0
 	clear_pressure(true)
 	bay_cursor = 0
 	state = State.ABSENT
@@ -280,7 +303,7 @@ func proactive_lane(player, bay: Dictionary, player_m: float) -> float:
 			var clean := true
 			for march in [-0.38,0.05,0.44]:
 				var d := player_m+float(march)
-				var x := Route.center(d)+lane
+				var x: float = Route.center(d)+lane
 				var grounded := false
 				for delta_x in [0.0,-0.12,0.12]:
 					var at := Route.slope(Vector2(x+float(delta_x),d))
@@ -314,20 +337,32 @@ func tick(delta: float, player, player_m: float):
 		checked_lane_wait = 0.0
 		last_pass_automatic = false
 		dress(bay.profile)
+		brush_done = false
+		brush_time = 0.0
+		brush_strength = 0.0
+		gesture_done = false
+		gesture_time = 0.0
+		gesture_weight = 0.0
 		state = State.APPROACH
 		show()
 	var gap := player_m-meters
 	var yielded := player_yielded(player,bay,player_m)
+	# Only the narrow-path hiker checks in closer after a full open-hand signal.
+	var checkin: bool = bay.profile==0 and gesture_done and absf(bay.meters-player_m)<3.8 and not yielded and not player.stumble and not player.holding and player.phase==player.Phase.READY and player.contacts[0].supported and player.contacts[1].supported
+	var wait_gap: float = BRUSH_GAP if checkin and gesture_time>1.90 else WAIT_GAP
 	var passing_lane: float = active_lane if active_lane != 0.0 else -bay.side*HIKER_LANE
 	var desired_lane := passing_lane if state==State.PASSING or state==State.CLEAR or state==State.PAUSED_AT_TURNOUT else 0.0
 	lateral = move_toward(lateral,desired_lane,delta*0.85)
 	var before := meters
 	match state:
 		State.APPROACH,State.WAIT:
-			if gap>WAIT_GAP+0.03:
+			if gap>wait_gap+0.03:
 				state = State.APPROACH
 				var pace: float = lerpf(1.02,APPROACH_SPEED,smoothstep(WAIT_GAP,4.55,gap))*[1.0,1.13,0.93][bay.profile]
-				meters = move_toward(meters,player_m-WAIT_GAP,delta*pace)
+				# A closer check-in uses a careful half-step, never a lunge.
+				if wait_gap<WAIT_GAP and gap<WAIT_GAP+0.12:
+					pace = 0.66
+				meters = move_toward(meters,player_m-wait_gap,delta*pace)
 			else:
 				state = State.WAIT
 				checked_lane_wait = maxf(0.0,checked_lane_wait-delta)
@@ -389,9 +424,33 @@ func tick(delta: float, player, player_m: float):
 		source.global_position = Route.slope(Vector2(Route.center(meters)+lateral,meters))
 		source.pitch_scale = 0.90 if source==foot_audio[0] else 1.02
 		source.play()
-	var close := actual_gap<3.20 and actual_gap>0.40 and state in [State.APPROACH,State.WAIT]
+	var close := actual_gap<4.10 and actual_gap>0.40 and state in [State.APPROACH,State.WAIT]
+	var turnout_valid := close and absf(bay.meters-player_m)<4.0
 	signal_mark.visible = close
-	show_turnout(bay_cursor if close and absf(bay.meters-player_m)<4.0 else -1)
+	show_turnout(bay_cursor if turnout_valid else -1)
+	if turnout_valid and not gesture_done and actual_gap<2.4:
+		gesture_done = true
+		gesture_count += 1
+		gesture_time = 0.0
+		gesture_side = bay.side
+		var local_center := Route.center(bay.meters)
+		var outward := Vector3(signf(bay.position.x-local_center),0.0,-0.26)
+		gesture_target = outward.normalized()
+	if gesture_done:
+		gesture_time += delta
+		var wanted := smoothstep(0.0,0.25,gesture_time)*(1.0-smoothstep(1.54,1.9,gesture_time)) if turnout_valid else 0.0
+		gesture_weight = move_toward(gesture_weight,wanted,delta*5.6)
+	if checkin and not brush_done and state==State.WAIT and actual_gap<=BRUSH_GAP+0.03:
+		var player_offset: float = player.pelvis.x-Route.center(player_m)
+		if absf(player_offset-lateral)<0.24:
+			brush_target = player.pelvis + Vector3.UP*0.41 + Vector3(bay.side*0.15,0,0.11)
+			brush_time = 0.0
+			brush_done = true
+			brush_count += 1
+	if brush_done:
+		brush_time += delta
+		var touch := smoothstep(0.0,0.16,brush_time)*(1.0-smoothstep(0.22,0.47,brush_time))
+		brush_strength = touch if checkin and state==State.WAIT and actual_gap<0.79 else 0.0
 	pose(delta)
 
 func retire():
@@ -424,4 +483,61 @@ func pose(delta: float):
 	for foot in 2:
 		hip.y = minf(hip.y,actor.max_hip_y(hip,feet[foot],foot,facing))
 	actor.pose(hip,feet,facing,delta,swing,0)
+	show_bay_with_hand(facing,hip)
+	brush_shoulder(facing,hip)
 	signal_mark.global_position = hip+Vector3.UP*0.89
+
+func brush_shoulder(facing: Basis, hip: Vector3):
+	if brush_strength<=0.001:
+		return
+	var hand_side := -1.0 if (brush_target-hip).dot(facing.x)<0.0 else 1.0
+	var arm: Array = actor.arms[1 if hand_side>0.0 else 0]
+	var shoulder: Vector3 = hip + actor.body.global_basis*Vector3(hand_side*0.195,0.428,0.0)
+	var current_wrist: Vector3 = arm[2].global_position
+	var to_target: Vector3 = (brush_target-shoulder).normalized()
+	var hint: Vector3 = (facing.x*hand_side+Vector3.DOWN*0.6).normalized()
+	var knee: Vector3 = (hint-to_target*hint.dot(to_target)).normalized()
+	var goal: Vector3 = brush_target-to_target*0.09
+	var wrist: Vector3 = shoulder+(current_wrist.lerp(goal,brush_strength)-shoulder).limit_length(0.577)
+	var reach: float = shoulder.distance_to(wrist)
+	if reach<0.03:
+		return
+	var along: Vector3 = (wrist-shoulder)/reach
+	var midpoint: float = (0.30*0.30-0.28*0.28+reach*reach)/(2.0*reach)
+	var elbow: Vector3 = shoulder+along*midpoint+knee*sqrt(maxf(0.0,0.30*0.30-midpoint*midpoint))
+	actor.segment(arm[0],shoulder,elbow,facing.x)
+	actor.segment(arm[1],elbow,wrist,facing.x)
+	arm[3].global_position = elbow
+	arm[4].global_position = wrist
+	var z: Vector3 = -(wrist-elbow).normalized()
+	var x: Vector3 = Vector3.UP.cross(z).normalized()
+	arm[2].global_transform = Transform3D(Basis(x,z.cross(x).normalized(),z),wrist)
+
+func show_bay_with_hand(facing: Basis, hip: Vector3):
+	if gesture_weight<=0.001:
+		return
+	var i := 1 if gesture_side>0.0 else 0
+	var arm: Array = actor.arms[i]
+	var chest: Basis = actor.body.global_basis
+	var shoulder: Vector3 = hip + chest*Vector3(gesture_side*0.195,0.428,0.0)
+	var elbow_old: Vector3 = arm[3].global_position
+	var wrist_old: Vector3 = arm[2].global_position
+	var pointing := smoothstep(0.63,0.98,gesture_time)
+	var wave := sin((gesture_time-0.18)*TAU*3.4)*smoothstep(0.12,0.24,gesture_time)*(1.0-pointing)
+	var upper := facing*Vector3(0.56*gesture_side,-0.28,-0.04)
+	var lower := facing*Vector3(gesture_side*(0.27+0.10*wave),0.93,-0.20)
+	upper = upper.lerp(facing*Vector3(0.84*gesture_side,-0.20,-0.23),pointing)
+	lower = lower.lerp(gesture_target+Vector3.DOWN*0.16,pointing)
+	var elbow: Vector3 = shoulder+(elbow_old-shoulder).normalized().lerp(upper.normalized(),gesture_weight).normalized()*0.30
+	var wrist: Vector3 = elbow+(wrist_old-elbow_old).normalized().lerp(lower.normalized(),gesture_weight).normalized()*0.28
+	actor.segment(arm[0],shoulder,elbow,facing.x)
+	actor.segment(arm[1],elbow,wrist,facing.x)
+	arm[3].global_position = elbow
+	arm[4].global_position = wrist
+	var extend := (Vector3.UP+facing.x*gesture_side*0.14*wave).normalized().lerp(gesture_target,pointing).normalized()
+	var z: Vector3 = -extend
+	var x: Vector3 = (-facing.z).cross(z).normalized()
+	var open_palm := Basis(x,z.cross(x).normalized(),z)
+	arm[2].global_transform = Transform3D(arm[2].global_basis.orthonormalized().slerp(open_palm,gesture_weight),wrist)
+
+

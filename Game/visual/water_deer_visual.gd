@@ -3,11 +3,13 @@ extends RefCounted
 # and gameplay occupancy; imported in-place animation cannot change those.
 const MODEL_PATH := "res://assets/wildlife/WaterDeer.glb"
 const BODY_LENGTH := 1.38
+const RIM_SHADER = preload("res://visual/water_deer_rim.gdshader")
 
 var visual: Node3D
 var mixer: AnimationPlayer
 var visual_clip: StringName = &""
 var base_height := 0.0
+var rim := ShaderMaterial.new()
 
 func attach(root: Node3D) -> bool:
 	if not ResourceLoader.exists(MODEL_PATH,"PackedScene"):
@@ -32,12 +34,15 @@ func attach(root: Node3D) -> bool:
 	container.name = "WaterDeerVisual"
 	root.add_child(container)
 	container.add_child(instance)
+	rim.shader = RIM_SHADER
+	rim.render_priority = 2
 	var bounds := AABB()
 	var found_mesh := false
 	for child in instance.find_children("*","MeshInstance3D",true,false):
 		var mesh := child as MeshInstance3D
 		if not mesh.mesh:
 			continue
+		mesh.material_overlay = rim
 		var local := container.global_transform.affine_inverse()*mesh.global_transform
 		var part := local*mesh.get_aabb()
 		bounds = bounds.merge(part) if found_mesh else part
@@ -75,3 +80,7 @@ func animate(crossing_elapsed: float, actor_visible: bool):
 	var normalized := clampf((crossing_elapsed-0.55)/1.3,0.0,1.0)
 	# Cancel placeholder body bounce for the rig only; its clip supplies the motion.
 	visual.position.y = base_height-0.24*absf(sin(normalized*TAU))
+	# Brighter after the actor steps into the lane; no periodic strobing.
+	var in_lane := smoothstep(0.55,0.83,crossing_elapsed)*(1.0-smoothstep(1.58,1.85,crossing_elapsed))
+	rim.set_shader_parameter("rim_opacity",lerpf(0.68,0.88,in_lane))
+	rim.set_shader_parameter("width_m",lerpf(0.014,0.019,in_lane))

@@ -8,6 +8,7 @@ var time = 0.0
 
 var light: DirectionalLight3D
 var sky: Environment
+var wind_depth_accent := 0.0
 var ridge_material: ShaderMaterial
 var deer = Node3D.new()
 var water_deer_visual = preload("res://visual/water_deer_visual.gd").new()
@@ -60,7 +61,11 @@ func build_map():
 	ridge_material.set_shader_parameter("sun_dir",light.global_basis.z.normalized())
 	sky.fog_sky_affect = 0.0
 	sky.fog_enabled = true
-	sky.fog_density = 0.0065
+	sky.fog_mode = Environment.FOG_MODE_DEPTH
+	sky.fog_depth_begin = 13.0
+	sky.fog_depth_end = 115.0
+	sky.fog_depth_curve = 1.35
+	sky.fog_density = 0.40
 	build_scenery()
 
 func part(parent, shape: PrimitiveMesh, pos: Vector3, tint: String):
@@ -106,6 +111,7 @@ func build_scenery():
 	preload("res://visual/backwoods.gd").compose(verge,path)
 	preload("res://visual/opening_trail.gd").compose(verge,path)
 	preload("res://visual/understory_patches.gd").compose(verge)
+	preload("res://visual/hillside_gallery.gd").compose(verge,path)
 	preload("res://visual/finish_outlook.gd").compose(verge,path)
 	preload("res://visual/scanned_moss.gd").place_scan_subset(verge,path)
 	var signatures := preload("res://visual/stage_signatures.gd").new()
@@ -173,10 +179,13 @@ func update_events(delta, previous, focus):
 	deer.visible = crossing >= 0
 	water_deer_visual.animate(elapsed-Course.DEER_WARNING+0.55,deer.visible)
 	var storm = distance_m >= Course.STORM
-	var blend = smoothstep(Course.STORM-3,Course.STORM+2,distance_m)
+	var blend = smoothstep(Course.STORM-2.25,Course.STORM+2.0,distance_m)
+	var veil := smoothstep(Course.STORM-1.95,Course.STORM+2.7,distance_m)
 	sky.background_color = Color("657e84").lerp(Color("526675"),blend)
 	sky.fog_light_color = sky.background_color
-	sky.fog_density = lerpf(0.0065,0.042,blend)
+	sky.fog_depth_begin = lerpf(13.0,8.0,veil)
+	sky.fog_depth_end = lerpf(115.0,39.0,veil)-7.0*wind_depth_accent*veil
+	sky.fog_density = lerpf(0.40,0.78,veil)
 	ridge_material.set_shader_parameter("storm",blend)
 	light.light_energy = lerpf(1.12,0.49,blend)
 	light.light_color = Color("ffdbac").lerp(Color("bac9db"),blend)
@@ -185,4 +194,4 @@ func update_events(delta, previous, focus):
 	rain.emitting = storm
 	rain.visible = storm
 	rain.position = focus+Vector3(-1.5,4,-2)
-	rain.direction = Vector3(0.42+0.28*sin(time*1.8),-1,0).normalized()
+	rain.direction = Vector3(-0.15+0.065*sin(time*0.9),-1,0.035).normalized()

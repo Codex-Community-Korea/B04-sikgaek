@@ -20,13 +20,25 @@ void fragment() {
 	float motion = sin(y * 17.0 + 1.1*drift)*0.006;
 	float ink = 0.0;
 	vec3 tint = vec3(0.89,0.52,0.26);
-	if (mode == 1) {
-		float fog = 1.0-smoothstep(0.012,0.107,near_side+motion);
-		float bevel = abs(y-0.391)*0.20;
-		float broken_brace = (1.0-smoothstep(0.04,0.11,abs(y-0.391))) *
-			(stroke(near_side-bevel,0.044,0.003) + 0.62*stroke(near_side-bevel,0.065,0.003));
-		ink = fog*body*(0.29+0.13*contact) + broken_brace*(0.44+0.12*contact);
-		tint = mix(vec3(0.84,0.57,0.30),vec3(0.86,0.36,0.29),contact);
+	if (mode == 1 || mode == 3) {
+		float impact = mode == 3 ? contact : 0.0;
+		float fog = 1.0-smoothstep(0.013,0.117,near_side+motion);
+		float bevel = abs(y-0.414)*0.23;
+		float brace_y = 1.0-smoothstep(0.045,0.112,abs(y-0.414));
+		float a = stroke(near_side-bevel,0.034,0.006);
+		float b = 0.76*stroke(near_side-bevel,0.061,0.006);
+		float brace = brace_y*(a+b);
+		float rim = (1.0-smoothstep(0.0045,0.015,near_side))*body*0.66;
+		float rim_shadow = brace_y*stroke(near_side-bevel,0.039,0.013);
+		ink = max(rim, max(brace*0.92,rim_shadow*0.47)) + fog*body*(0.28+0.25*impact);
+		tint = mix(vec3(0.32,0.11,0.12),vec3(1.0,0.43,0.33),clamp(max(rim*1.55,brace)+fog*0.39+impact*0.25,0.0,1.0));
+		if (mode == 3) {
+			// Single brief contact accent, same source edge. Never a full-frame flash.
+			float notch = (1.0-smoothstep(0.018,0.067,abs(y-0.414))) *
+				stroke(near_side-bevel,0.091,0.006);
+			ink += notch*0.52*impact;
+			tint = mix(tint,vec3(1.0,0.82,0.68),clamp(notch*impact,0.0,0.62));
+		}
 	} else if (mode == 2) {
 		float stripe_scope = (1.0-smoothstep(0.06,0.135,near_side)) * smoothstep(0.018,0.045,near_side);
 		float r = y-near_side*1.26-0.021*drift;
@@ -34,5 +46,5 @@ void fragment() {
 		ink = stripe_scope*hatch*0.58 + (1.0-smoothstep(0.005,0.091,near_side))*body*(0.11+0.07*contact);
 		tint = vec3(0.72,0.87,0.94);
 	}
-	COLOR = vec4(tint, min(0.72, ink)*opacity);
+	COLOR = vec4(tint, min(0.90, ink)*opacity);
 }

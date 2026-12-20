@@ -121,7 +121,29 @@ func _process(delta: float):
 				if animal is Vector3 and animal.is_finite():
 					var path_mid := Course.center(-animal.z)
 					contact = 1.0-smoothstep(0.25,1.30,absf(animal.x-path_mid))
-	render_edge(effect,incoming_side,0.88 if effect==1 else 0.77,contact,delta,player.camera_roll<=0.02)
+	var peak := 0.95 if effect==1 else 0.77
+	var static_view: bool = player.camera_roll<=0.02
+	# Use the actual swept contact sign, not the warning or a timer.
+	if player.wildlife_recoil_age>0.0 and player.wildlife_recoil_side!=0.0:
+		var incoming := -int(player.wildlife_recoil_side)
+		if effect==1 and incoming_side!=0:
+			incoming = incoming_side
+		else:
+			var eye := get_viewport().get_camera_3d()
+			if eye != null:
+				var apparent: float = eye.global_basis.x.dot(player.facing.x * float(incoming))
+				if absf(apparent)>0.20:
+					incoming = int(signf(apparent))
+		incoming_side = incoming
+		effect = 3
+		var age: float = player.DEER_RECOIL_SECONDS-player.wildlife_recoil_age
+		contact = smoothstep(0.0,0.055,age)*(1.0-smoothstep(0.115,0.47,age))
+		if static_view:
+			contact *= 0.56
+		peak = maxf(peak,0.84+contact*0.16)
+		text = "고라니와 스쳤어요"
+		tint = WARM
+	render_edge(effect,incoming_side,peak,contact,delta,static_view)
 	if not captions_enabled or text.is_empty():
 		hide()
 		return

@@ -591,8 +591,12 @@ func deer_recoil() -> float:
 func feedback(delta: float):
 	wildlife_recoil_age = maxf(0.0,wildlife_recoil_age-delta)
 	var brush := deer_recoil()
-	rig.balance_direction = skid if skid!=0.0 else wildlife_recoil_side*brush
-	rig.brace_pulse = 0.25*sin(PI*smoothstep(0.0,0.32,skid_time)) if skid!=0 else 0.35*brush
+	var brush_time := DEER_RECOIL_SECONDS-wildlife_recoil_age
+	rig.brush_side = wildlife_recoil_side if skid==0.0 and not stumble else 0.0
+	rig.brush_lift = brush if rig.brush_side!=0.0 else 0.0
+	rig.brush_answer = smoothstep(0.09,0.23,brush_time)*(1.0-smoothstep(0.25,DEER_RECOIL_SECONDS,brush_time)) if rig.brush_side!=0.0 else 0.0
+	rig.balance_direction = skid
+	rig.brace_pulse = 0.25*sin(PI*smoothstep(0.0,0.32,skid_time)) if skid!=0 else 0.0
 	var danger := maxf(fatigue,absf(sway))
 	rig.strain = lerpf(rig.strain, (0.32+danger*0.68) if holding or stumble else 0.0,1-exp(-10*delta))
 	rig.sway = sway + sin(held_time*26)*danger*danger*0.055 + wind_pressure*0.16 + wildlife_recoil_side*brush*0.53

@@ -3,7 +3,7 @@ extends Node3D
 const Course = preload("res://route.gd")
 const Verge = preload("res://visual/trailside.gd")
 const Leaves = preload("res://visual/leaf_cutouts.gd")
-const DRIFT := 14
+const DRIFT := 24
 var trail: Node3D
 var bushes: Array[Node3D] = []
 var bush_origins: Array[Vector3] = []
@@ -13,6 +13,13 @@ var brush := MultiMeshInstance3D.new()
 var leaf_blades := MultiMesh.new()
 var entered_at := 0.0
 var wake := 0.0
+var signed_wind := 0.0
+var wind_tip := 0.0
+var wind_alpha := 0.0
+var wet_rank := 0
+var bent_grass := MultiMeshInstance3D.new()
+var grass_mesh := MultiMesh.new()
+var grass_sites: Array[Vector3] = []
 var last_phase := 0
 var age := 0.0
 var active_verge := -1
@@ -22,6 +29,7 @@ func attach(world: Node3D, verge: Node3D) -> void:
 	process_physics_priority=32
 	_build_woods()
 	_build_wind()
+	_build_wind_grass()
 	_build_stone_gate(verge)
 	set_physics_process(world.has_method("gameplay_camera"))
 
@@ -50,13 +58,21 @@ func _build_woods() -> void:
 			stalk.add_child(patch)
 
 func _build_wind() -> void:
-	var ribbon:=QuadMesh.new()
-	ribbon.size=Vector2(0.21,0.032)
+	# Curved leaf mesh, not a solid UI line. All motion follows an event vector.
+	var st:=SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var tip:=Vector3(0.12,0.0,0.0)
+	var tail:=Vector3(-0.15,-0.012,0.0)
+	var crown:=Vector3(-0.06,0.021,0.008)
+	for v: Vector3 in [tail,Vector3(-0.04,0.028,0),crown,crown,Vector3(-0.04,0.028,0),tip,tail,crown,Vector3(-0.04,-0.018,0),crown,tip,Vector3(-0.04,-0.018,0)]:
+		st.add_vertex(v)
+	st.generate_normals()
+	var ribbon:=st.commit()
 	var material:=StandardMaterial3D.new()
-	material.albedo_color=Color("c7bda0")
+	material.albedo_color=Color("b7b185")
 	material.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
 	material.cull_mode=BaseMaterial3D.CULL_DISABLED
-	ribbon.material=material
+	ribbon.surface_set_material(0,material)
 	particles.transform_format=MultiMesh.TRANSFORM_3D
 	particles.mesh=ribbon
 	particles.instance_count=DRIFT
@@ -81,6 +97,90 @@ func _build_wind() -> void:
 	add_child(brush)
 	brush.hide()
 
+func _build_wind_grass() -> void:
+	var st:=SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for n in 6:
+		var b:=Basis(Vector3.UP,n*TAU/6.0)
+		var edge:=b*Vector3(0.023,0,0)
+		var base:=b*Vector3(0,0,0.018+0.014*n)
+		var crown:=base+b*Vector3(0.018,0.14+0.021*n,0.07)
+		var top:=base+b*Vector3(-0.007,0.26+0.035*n,0.145)
+		for v: Vector3 in [base-edge,base+edge,crown+edge*0.32,base-edge,crown+edge*0.32,crown-edge*0.32,crown-edge*0.32,crown+edge*0.32,top]:
+			st.add_vertex(v)
+	st.generate_normals()
+	var blade:=st.commit()
+	var mat:=StandardMaterial3D.new()
+	mat.albedo_color=Color("717346")
+	mat.roughness=0.89
+	mat.cull_mode=BaseMaterial3D.CULL_DISABLED
+	blade.surface_set_material(0,mat)
+	for center: float in [Course.STORM-0.75,Course.STORM+5.7,Course.STORM+18.6]:
+		for side: float in [-1.0,1.0]:
+			for n in 9:
+				var x:=side*(1.12+0.29*float(n%3)+0.12*sin(n*2.1))
+				var d:=center+float(n-4)*0.55+0.15*sin(n*1.61)
+				grass_sites.append(Verge.ground_surface(x,d))
+	grass_mesh.transform_format=MultiMesh.TRANSFORM_3D
+	grass_mesh.mesh=blade
+	grass_mesh.instance_count=grass_sites.size()
+	bent_grass.multimesh=grass_mesh
+	bent_grass.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	bent_grass.visibility_range_end=29.0
+	add_child(bent_grass)
+	for i in grass_sites.size():
+		grass_mesh.set_instance_transform(i,Transform3D(Basis(Vector3.UP,i*2.40),grass_sites[i]))
+
+func _wind_visual(delta: float, events) -> void:
+	var d: float=trail.distance_m
+	var stage: int=events.gust_phase
+	var side: float=events.gust_side
+	var target:=0.0
+	if stage>0 and side!=0.0:
+		# Existing player wind is the only gameplay force. The visual tail has no effect on it.
+		target=0.46 if stage==1 else clampf(0.45+absf(events.pressure)*0.55,0.0,1.0)
+	elif d>=Course.STORM-2.2 and d<Course.STORM+0.40:
+		side=events.GUST_DIRECTIONS[0]
+		target=smoothstep(Course.STORM-2.2,Course.STORM-0.35,d)*0.37
+	elif d<Course.STAIRS:
+		var next_gust: int=events.gust_index+1
+		if next_gust<events.GUST_DISTANCE.size():
+			var arriving: float=events.GUST_DISTANCE[next_gust]-d
+			if arriving>0.0 and arriving<1.6:
+				side=events.GUST_DIRECTIONS[next_gust]
+				target=(1.0-smoothstep(0.24,1.6,arriving))*0.29
+	wind_tip=lerpf(wind_tip,target,1.0-exp(-(9.0 if target>wind_tip else 5.4)*delta))
+	if side!=0.0:
+		signed_wind=lerpf(signed_wind,side,1.0-exp(-13.0*delta))
+	if d<Course.STORM-2.5 or d>=Course.STAIRS:
+		wind_tip=0.0
+	wind_alpha=wind_tip
+	last_phase=stage
+	trail.wind_depth_accent=wind_tip if d>=Course.STORM else 0.0
+	for i in grass_sites.size():
+		var site:=grass_sites[i]
+		if absf(-site.z-d)>8.0:
+			continue
+		var lean: float=-signed_wind*wind_tip*(0.65+0.19*sin(age*7.0+float(i)*0.46))
+		var shape:=Basis(Vector3.BACK,lean)*Basis(Vector3.UP,i*2.40)
+		grass_mesh.set_instance_transform(i,Transform3D(shape,site))
+	flecks.visible=wind_tip>0.055
+	if not flecks.visible:
+		return
+	var travel:=signed_wind
+	wake=fposmod(wake+delta*travel*lerpf(0.50,1.66,wind_tip),256.0)
+	var pelvis: Vector3=trail.player.pelvis
+	flecks.global_position=pelvis-Vector3.UP*0.51
+	for i in DRIFT:
+		var u:=fposmod(wake+float(i)*0.272,1.0)
+		var x:=lerpf(-3.68,3.67,u)
+		var z:=lerpf(-3.72,-0.74,fposmod(float(i)*0.391,1.0))
+		var y:=0.07+0.46*fposmod(float(i)*0.683,1.0)+0.11*sin(u*TAU+i)
+		var leave_center:=smoothstep(0.39,0.71,absf(x))
+		var fade_edge:=smoothstep(0.0,0.12,u)*(1.0-smoothstep(0.86,1.0,u))
+		var scale:=Vector3(1,1,1)*wind_alpha*fade_edge*leave_center*(0.60+0.64*fposmod(float(i)*0.37,1.0))
+		var tilt:=Basis.from_euler(Vector3(i*0.17+u*5.0,0.19*sin(i),-0.18*travel+sin(u*TAU+i)*0.23))
+		particles.set_instance_transform(i,Transform3D(tilt.scaled(scale),Vector3(x,y,z)))
 func _build_stone_gate(verge: Node3D) -> void:
 	if trail.path.outcrop_mesh==null:
 		return
@@ -130,26 +230,4 @@ func _physics_process(delta: float) -> void:
 			var sizes:=Vector3(0.057,0.009,0.028)*leap
 			var tumble:=Basis.from_euler(Vector3(u*4.0,i*1.7,u*2.3))
 			leaf_blades.set_instance_transform(i,Transform3D(tumble.scaled(sizes),drift))
-	var stage: int=events.gust_phase
-	if stage==0 or events.gust_side==0:
-		flecks.hide()
-		last_phase=0
-		return
-	if last_phase==0:
-		wake=0.0
-	last_phase=stage
-	var side: float=events.gust_side
-	wake+=delta*(1.3 if stage==2 else 0.78)
-	flecks.show()
-	var pelvis: Vector3=trail.player.pelvis
-	flecks.global_position=pelvis-Vector3.UP*0.56
-	for i in DRIFT:
-		var u:=fposmod(wake+float(i)*0.272,1.0)
-		var x: float=side*lerpf(-3.42,3.45,u)
-		var z:=lerpf(-2.95,-0.82,fposmod(float(i)*0.391,1.0))
-		var y:=0.10+0.43*fposmod(float(i)*0.683,1.0)+0.12*sin(u*TAU+i)
-		var k:=0.63 if stage==1 else 1.0
-		var in_aim := absf(x)<0.38 and y<0.55
-		var scale:=Vector3(k,k,k)*(0.02 if in_aim else 1.0)
-		var tilt:=Basis.from_euler(Vector3(i*0.12,0.13*sin(i),-0.18*side+sin(u*TAU+i)*0.10))
-		particles.set_instance_transform(i,Transform3D(tilt.scaled(scale),Vector3(x,y,z)))
+	_wind_visual(delta,events)

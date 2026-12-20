@@ -52,6 +52,9 @@ var fall := 0.0
 var sway := 0.0
 var balance_direction := 0.0
 var brace_pulse := 0.0
+var brush_lift := 0.0
+var brush_answer := 0.0
+var brush_side := 0.0
 var balance_arms := 0.0
 var balance_wrists := 0.0
 var balance_side := 0.0
@@ -153,6 +156,9 @@ func reset_pose():
 	lean = 0.0
 	balance_direction = 0.0
 	brace_pulse = 0.0
+	brush_lift = 0.0
+	brush_answer = 0.0
+	brush_side = 0.0
 	balance_arms = 0.0
 	balance_wrists = 0.0
 	balance_side = 0.0
@@ -277,7 +283,9 @@ func pose(pelvis: Vector3, feet: Array[Vector3], facing: Basis, delta: float, sw
 	if recovering:
 		balance_side = lerpf(balance_side,balance_direction,1.0-exp(-20.0*delta))
 	var chest := facing * Basis.from_euler(Vector3(-0.125-flex*0.115-balance*0.065-strain*0.11,-twist,lean-sway*0.24+balance_side*balance_arms*0.16))
-	chest *= Basis.from_euler(Vector3(-0.90*absf(fall),0,-0.84*fall))
+	# Shoulder turns away first; the opposite sleeve follows as they catch themselves.
+	var shoulder_check := brush_side*(0.19*brush_lift-0.09*brush_answer)
+	chest *= Basis.from_euler(Vector3(-0.90*absf(fall)-0.13*brush_lift,shoulder_check,-0.84*fall-0.12*shoulder_check))
 	body.global_transform = Transform3D(chest, pelvis)
 	belt.global_transform = Transform3D(facing*Basis(Vector3.UP,pelvic_yaw),pelvis)
 
@@ -315,11 +323,22 @@ func pose_arm(i: int, side: int, chest: Basis, facing: Basis, pelvis: Vector3, l
 	var brace := smoothstep(0.03,0.67,absf(fall))
 	upper += Vector3(side*0.34*brace,0.18*brace,-0.10*brace)
 	lower += Vector3(side*0.19*brace,-0.14*brace,-0.10*brace)
+	# Keep linked arms; move the leading glove up and forward, then let the
+	# far glove catch up lower. Hands briefly turn out with the palm upright.
+	var first := side*brush_side>0.0
+	var catch_weight := brush_lift if first else brush_answer
+	if catch_weight>0.0:
+		var upper_catch := Vector3(side*(0.155 if first else 0.22),0.015 if first else -0.13,-0.30)
+		var lower_catch := Vector3(side*(0.010 if first else -0.04),0.145 if first else 0.08,-0.235)
+		upper = upper.lerp(upper_catch,catch_weight*0.92)
+		lower = lower.lerp(lower_catch,catch_weight*0.92)
 	var elbow := shoulder + facing * upper.normalized()*0.30
 	var wrist := elbow + facing * lower.normalized()*0.28
 	var arm = arms[i]
 	segment(arm[0],shoulder,elbow,facing.x)
 	segment(arm[1],elbow,wrist,facing.x)
-	arm[2].global_transform = Transform3D(facing*Basis.from_euler(Vector3(-0.62+lift*0.21+reach*0.13,side*(0.29-0.18*balance),side*(0.5-0.24*balance))),wrist)
+	var glove := Vector3(-0.62+lift*0.21+reach*0.13,side*(0.29-0.18*balance),side*(0.5-0.24*balance))
+	glove = glove.lerp(Vector3(0.72 if first else 0.49,-side*0.24,side*0.94),catch_weight)
+	arm[2].global_transform = Transform3D(facing*Basis.from_euler(glove),wrist)
 	arm[3].global_position = elbow
 	arm[4].global_position = wrist
