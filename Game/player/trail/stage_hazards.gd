@@ -14,10 +14,20 @@ var gust_phase := 0
 var gust_side := 0.0
 var pressure := 0.0
 var wildlife_phase := 0
+var wildlife_species := -1
+var occupied_stone := -1
 var gust_index := -1
 var gust_age := 0.0
 var gust_pending := -1
 var gust_cooldown := 0.0
+var gust_repeat_wait := 1.72
+var gust_repeats := 0
+var gust_current_warning := WARNING
+var gust_current_active := ACTIVE
+var gust_current_strength := 1.0
+var gust_last_sign := 0.0
+var ambient_wind_side := -1.0
+var wind_rng := RandomNumberGenerator.new()
 var gust_locations: Array[float] = []
 var gust_directions: Array[float] = []
 var gust_warn_times: Array[float] = []
@@ -40,6 +50,7 @@ var rustle_muted := false
 func _init():
 	var rng:=RandomNumberGenerator.new()
 	rng.seed=GUST_SEED
+	wind_rng.seed=GUST_SEED+17
 	var variation := -1.0 if rng.randi_range(0,1)==0 else 1.0
 	for i in GUST_DISTANCE.size():
 		var authored := i==0 or i==2
@@ -96,27 +107,43 @@ func clear():
 	gust_side = 0.0
 	pressure = 0.0
 	wildlife_phase = 0
+	wildlife_species = -1
+	occupied_stone = -1
 	gust_index = -1
 	gust_age = 0.0
 	gust_pending = -1
 	gust_cooldown = 0.0
+	gust_repeat_wait = 1.72
+	gust_repeats = 0
+	gust_last_sign = 0.0
+	ambient_wind_side = -1.0
+	wind_rng.seed = GUST_SEED+17
 	wildlife_point = Vector3.INF
 	wildlife_origin = Vector3.INF
 	wildlife_side = 0
 	sign_animal.hide()
 
 func crossing_time(delta: float,world) -> float:
-	if world.crossing>=0 and world.elapsed<0.04:
+	if world.crossing>=0 and world.elapsed<0.029:
 		var to_crossing: float = Course.CROSSINGS[world.crossing]-world.distance_m
 		if to_crossing>Course.DEER_COMMIT_DISTANCE:
-			# Remain quiet on the real verge until the player is near enough to see why.
 			return 0.0
+		if Course.wildlife_kind(world.crossing)==Course.DEER:
+			var p = world.player
+			var initiated: bool = p.holding or p.phase in [p.Phase.SWING,p.Phase.TRANSFER]
+			# Two safely planted boots do not provoke a charge while the deer is alert.
+			if not initiated:
+				return 0.0
 	return delta
 
-func blocks_foot(hit: Vector3) -> bool:
+func blocks_foot(hit: Vector3, stone: int = -1) -> bool:
 	if wildlife_phase!=2:
 		return false
+	if wildlife_species==Course.SNAKE:
+		return occupied_stone>=0 and stone==occupied_stone
 	var gap := hit-wildlife_point
+	if wildlife_species==Course.BOAR:
+		return absf(gap.y)<0.48 and (stone>=0 and stone==occupied_stone or Vector2(gap.x/0.29,gap.z/0.65).length_squared()<=1.0)
 	return absf(gap.y)<0.47 and Vector2(gap.x/DEER_STEP_X,gap.z/DEER_STEP_Z).length_squared()<=1.0
 
 # Deer center travels across the same painted path as the animated actor.
@@ -128,7 +155,7 @@ func intersects_sweep(point: Vector3, start: Vector3, end: Vector3, radii: Vecto
 	return Geometry3D.get_closest_point_to_segment(Vector3.ZERO,a,b).length_squared()<=1.0
 
 func check_deer_contact(world, player) -> void:
-	var active := wildlife_phase==2
+	var active := wildlife_phase==2 and wildlife_species!=Course.SNAKE
 	if not active or not player.initialized or player.complete or player.stumble:
 		last_crossing = -1
 		prior_deer = Vector3.INF
@@ -138,12 +165,14 @@ func check_deer_contact(world, player) -> void:
 	last_crossing = world.crossing
 	if contacted_crossing==world.crossing:
 		return
-	var body_height := Vector3.UP*0.53
-	var touched := intersects_sweep(player.pelvis-Vector3.UP*0.16,start+body_height,wildlife_point+body_height,Vector3(0.64,0.43,0.32))
+	var boar := wildlife_species==Course.BOAR
+	var body_height := Vector3.UP*(0.42 if boar else 0.53)
+	var shoulder := Vector3(0.30,0.39,0.60) if boar else Vector3(0.64,0.43,0.32)
+	var touched := intersects_sweep(player.pelvis-Vector3.UP*0.16,start+body_height,wildlife_point+body_height,shoulder)
 	if not touched:
 		var ankle := Vector3.UP*0.08
 		for foot in player.feet:
-			if intersects_sweep(foot+ankle,start+ankle,wildlife_point+ankle,Vector3(0.42,0.18,0.26)):
+			if intersects_sweep(foot+ankle,start+ankle,wildlife_point+ankle,Vector3(0.22,0.18,0.43) if boar else Vector3(0.42,0.18,0.26)):
 				touched = true
 				break
 	if not touched:
@@ -162,17 +191,20 @@ func tick(delta: float, previous: float, world):
 	if d<0.1 and previous>2.0:
 		clear()
 	wildlife_phase = 0
+	wildlife_species = -1
+	occupied_stone = -1
 	wildlife_point = Vector3.INF
 	wildlife_origin = Vector3.INF
 	wildlife_side = 0
 	if world.crossing>=0 and world.deer.visible:
-		var crossing_m: float = Course.CROSSINGS[world.crossing]
-		wildlife_side = -1 if world.crossing%2==0 else 1
-		wildlife_origin = Course.slope(Course.deer_lane(world.crossing,0.0))
+		wildlife_species = Course.wildlife_kind(world.crossing)
+		occupied_stone = world.wildlife_occupied_stone
+		wildlife_side = -1 if wildlife_species==Course.SNAKE or (wildlife_species==Course.DEER and world.crossing%2==0) else 1
+		wildlife_origin = world.wildlife_anchor
 		wildlife_point = world.deer.global_position
-		if world.elapsed>=Course.deer_warning(world.crossing):
+		if world.elapsed>=Course.wildlife_warning(world.crossing):
 			wildlife_phase = 2
-		elif world.elapsed>=0.04 or crossing_m-d<=Course.DEER_COMMIT_DISTANCE:
+		elif world.elapsed>0.025:
 			wildlife_phase = 1
 		check_deer_contact(world,player)
 	else:
@@ -186,35 +218,44 @@ func tick(delta: float, previous: float, world):
 			rustle.play()
 	sign_animal.visible = wildlife_phase in [1,2]
 	if sign_animal.visible:
-		sign_animal.global_position = wildlife_point+Vector3.UP*1.30
+		sign_animal.global_position = wildlife_point+Vector3.UP*(0.34 if wildlife_species==Course.SNAKE else 1.12)
 
+	# Authored wind pockets take priority. Between them, the storm continues
+	# even while the player deliberately waits, with one pulse at a time.
+	var in_wind := d>=Course.STORM+0.02 and d<Course.STAIRS-0.20
 	gust_cooldown=maxf(0.0,gust_cooldown-delta)
+	if in_wind and gust_phase==0:
+		gust_repeat_wait=maxf(0.0,gust_repeat_wait-delta)
 	for i in gust_locations.size():
 		if i>gust_index and previous<gust_locations[i] and d>=gust_locations[i]:
 			gust_pending=i
-	if gust_pending>=0 and (d>gust_locations[gust_pending]+1.95 or d>=Course.STAIRS-0.20):
+	if gust_pending>=0 and (d>gust_locations[gust_pending]+1.95 or not in_wind):
 		gust_index=maxi(gust_index,gust_pending)
 		gust_pending=-1
-	if gust_phase==0 and gust_pending>=0 and gust_cooldown<=0.0:
-		gust_index=gust_pending
-		gust_pending=-1
-		gust_age=0.0
-		gust_side=gust_directions[gust_index]
-		gust_phase=1
+	if in_wind and gust_phase==0 and gust_cooldown<=0.0:
+		if gust_pending>=0:
+			gust_index=gust_pending
+			gust_pending=-1
+			_begin_gust(gust_directions[gust_index],gust_warn_times[gust_index],gust_lengths[gust_index],1.0)
+		elif gust_repeat_wait<=0.0:
+			gust_repeats+=1
+			var next_direction:=float(-1 if wind_rng.randi_range(0,1)==0 else 1)
+			if gust_last_sign!=0.0 and (gust_repeats%2==0 or wind_rng.randf()<0.70):
+				next_direction=-gust_last_sign
+			_begin_gust(next_direction,wind_rng.randf_range(0.89,1.08),wind_rng.randf_range(1.16,1.55),wind_rng.randf_range(0.86,1.0))
 	if gust_phase!=0:
 		gust_age+=delta
 	var gust:=0.0
 	if gust_phase!=0:
-		var warning:=gust_warn_times[gust_index]
-		var active_time:=gust_lengths[gust_index]
-		if d<Course.STORM-0.20 or d>=Course.STAIRS-0.20 or gust_age>=warning+active_time:
+		if not in_wind or gust_age>=gust_current_warning+gust_current_active:
 			gust_phase=0
 			gust_side=0.0
 			gust_cooldown=GUST_COOLDOWN
-		elif gust_age>=warning:
+			gust_repeat_wait=wind_rng.randf_range(1.66,2.92)
+		elif gust_age>=gust_current_warning:
 			gust_phase=2
-			var pulse: float=(gust_age-warning)/active_time
-			gust=smoothstep(0.0,0.30,pulse)*(1.0-smoothstep(0.64,1.0,pulse))
+			var pulse: float=(gust_age-gust_current_warning)/gust_current_active
+			gust=gust_current_strength*smoothstep(0.0,0.30,pulse)*(1.0-smoothstep(0.64,1.0,pulse))
 	pressure=gust_side*gust
 	player.wind_pressure=pressure
 	if gust_phase==1:
@@ -222,3 +263,15 @@ func tick(delta: float, previous: float, world):
 		world.rain.direction=Vector3(gust_side*(0.38+0.37*preview),-1.0,0.08).normalized()
 	elif gust_phase==2:
 		world.rain.direction=Vector3(gust_side*(0.80+0.72*gust),-1.0,0.12).normalized()
+	elif in_wind:
+		world.rain.direction=Vector3(ambient_wind_side*0.29,-1.0,0.055).normalized()
+
+func _begin_gust(direction: float, warning: float, active: float, strength: float) -> void:
+	gust_age=0.0
+	gust_side=direction
+	gust_last_sign=direction
+	ambient_wind_side=direction
+	gust_current_warning=warning
+	gust_current_active=active
+	gust_current_strength=strength
+	gust_phase=1

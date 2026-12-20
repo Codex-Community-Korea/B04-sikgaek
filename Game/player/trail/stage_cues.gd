@@ -25,6 +25,7 @@ var edge_side := 0
 var edge_opacity := 0.0
 var animal_index := -2
 var animal_shown := 0.0
+var recent_species := -1
 
 func _ready():
 	scene_root = get_parent().get_parent()
@@ -89,6 +90,7 @@ func _process(delta: float):
 	var tint := Color("edf0df")
 	var cue_side := 0
 	var effect := 0
+	var cue_species := -1
 	var incoming_side := 0
 	var contact := 0.0
 	var gust_sweep := 0.0
@@ -96,6 +98,10 @@ func _process(delta: float):
 	if events != null and is_instance_valid(events):
 		var gust_phase = events.get("gust_phase")
 		var wildlife_phase = events.get("wildlife_phase")
+		var actual_species = events.get("wildlife_species")
+		if wildlife_phase in [1,2]:
+			cue_species = int(actual_species) if actual_species!=null and int(actual_species)>=0 else Course.DEER
+			recent_species = cue_species
 		if gust_phase>0:
 			var onset := clampf(float(events.get("gust_age"))/0.83,0.0,1.0)
 			gust_sweep = smoothstep(0.0,1.0,onset)
@@ -122,14 +128,16 @@ func _process(delta: float):
 					var lateral := camera.global_basis.x.dot(source - camera.global_position)
 					if absf(lateral)>0.20:
 						cue_side = int(signf(lateral))
-				text = "‹  왼쪽 덤불 · 잠깐 멈추기" if cue_side < 0 else "오른쪽 덤불 · 잠깐 멈추기  ›"
+				var source_name := "왼쪽 덤불" if cue_side<0 else "오른쪽 덤불"
+				var animal_tip := "뱀이 보여요" if cue_species==Course.SNAKE else ("멧돼지가 보여요" if cue_species==Course.BOAR else "고라니가 보여요")
+				text = "‹  %s · %s" % [source_name,animal_tip] if cue_side<0 else "%s · %s  ›" % [source_name,animal_tip]
 			else:
-				text = "덤불에서 고라니가 나와요"
+				text = "뱀이 보여요" if cue_species==Course.SNAKE else ("멧돼지가 보여요" if cue_species==Course.BOAR else "덤불에서 고라니가 나와요")
 			tint = WARM
 			effect = 1
 			incoming_side = cue_side
 			if wildlife_phase==2:
-				text = "고라니가 건너는 중 · 잠깐 멈추기"
+				text = "뱀이 가장자리 돌에 있어요" if cue_species==Course.SNAKE else ("멧돼지가 가운데를 건너는 중" if cue_species==Course.BOAR else "고라니가 건너는 중 · 잠깐 멈추기")
 				cue_side = 0
 				var animal = events.get("wildlife_point")
 				if animal is Vector3 and animal.is_finite():
@@ -165,9 +173,12 @@ func _process(delta: float):
 		if static_view:
 			contact *= 0.56
 		peak = maxf(peak,0.84+contact*0.16)
-		text = "고라니와 스쳤어요"
+		if cue_species<0:
+			cue_species=recent_species
+		text = "멧돼지와 스쳤어요" if cue_species==Course.BOAR else ("고라니와 스쳤어요" if cue_species==Course.DEER else "동물과 스쳤어요")
 		tint = WARM
 	render_edge(effect,incoming_side,peak,contact,delta,static_view)
+	edge_material.set_shader_parameter("species",cue_species)
 	edge_material.set_shader_parameter("accent",animal_peak)
 	edge_material.set_shader_parameter("sweep",0.0 if static_view else gust_sweep)
 	if not captions_enabled or text.is_empty():

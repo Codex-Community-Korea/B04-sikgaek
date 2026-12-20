@@ -18,7 +18,22 @@ const STAIRS := 101.9
 const STAIRS_END := 116.50
 const FINISH = COUNT * SPACING
 # Forest encounters share the same real map positions and reversible timing.
-const CROSSINGS = [88 * SPACING, 97 * SPACING, 110 * SPACING, 123 * SPACING]
+const CROSSINGS = [88 * SPACING, 53.187, 59.893, 123 * SPACING]
+const DEER := 0
+const BOAR := 1
+const SNAKE := 2
+const WILDLIFE_KIND := [DEER,SNAKE,BOAR,DEER]
+const BOAR_CENTER_STONE := 108
+const SNAKE_EDGE_STONE := 370
+
+static func wildlife_kind(station: int) -> int:
+	return WILDLIFE_KIND[station] if station>=0 else -1
+
+static func wildlife_warning(station: int) -> float:
+	return 0.69 if wildlife_kind(station)==SNAKE else (1.02 if wildlife_kind(station)==BOAR else deer_warning(station))
+
+static func wildlife_traverse(station: int) -> float:
+	return 1.57 if wildlife_kind(station)==SNAKE else (1.43 if wildlife_kind(station)==BOAR else DEER_TRAVERSE)
 const DEER_WARNING := 0.90
 const DEER_TRAVERSE := 1.19
 const DEER_COMMIT_DISTANCE := 1.62

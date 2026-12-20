@@ -2,6 +2,7 @@ shader_type canvas_item;
 render_mode unshaded;
 
 uniform int mode = 0;
+uniform int species = 0;
 uniform float side = 0.0;
 uniform float opacity : hint_range(0.0,1.0) = 0.0;
 uniform float accent : hint_range(0.0,1.0) = 0.0;
@@ -21,7 +22,7 @@ void fragment() {
 	float y = UV.y;
 	float ink = 0.0;
 	vec3 tint = vec3(0.86,0.48,0.32);
-	if (mode == 1 || mode == 3) {
+	if ((mode == 1 || mode == 3) && species <= 0) {
 		// Animal: a compact, almost solid coral pennant on the source side.
 		// The darker bezel behind it keeps the silhouette legible on sunlit soil.
 		float armor = 1.0-smoothstep(0.046,0.137,x);
@@ -42,6 +43,27 @@ void fragment() {
 			float touch = max(block*0.59,third*0.92)*contact;
 			tint = mix(tint,vec3(1.0,0.82,0.51),clamp(touch*1.3,0.0,0.78));
 			ink += third*contact*0.72;
+		}
+	} else if ((mode == 1 || mode == 3) && species == 2) {
+		// The edge rock only: low, small amber S mark rather than a big general alarm.
+		float curvature = sin((y-0.585)*36.0)*0.010;
+		float local = stroke(x + curvature,0.055,0.0045,0.0055) * interval(y,0.555,0.657,0.023);
+		float backing = stroke(x + curvature,0.056,0.0130,0.010) * interval(y,0.547,0.673,0.032);
+		float grounded = (1.0-smoothstep(0.014,0.112,x)) * interval(y,0.545,0.671,0.056);
+		ink = max(local*0.93,backing*0.58)+grounded*(0.20+accent*0.12);
+		tint = mix(vec3(0.14,0.095,0.030),vec3(1.0,0.80,0.40),clamp(max(local*1.1,grounded*0.44)+accent*0.13,0.0,1.0));
+	} else if ((mode == 1 || mode == 3) && species == 1) {
+		// Broad shape from the living source, not a box over the middle of the trail.
+		float frame = (1.0-smoothstep(0.017,0.138,x))*interval(y,0.238,0.580,0.11);
+		float range = (1.0-smoothstep(0.111,0.147,x))*smoothstep(0.000,0.018,x);
+		float lean = x*0.42;
+		float paired = max(stroke(y+lean,0.371,0.013,0.019),stroke(y-lean,0.474,0.012,0.018))*range;
+		float trim = stroke(x,0.024,0.005,0.012)*interval(y,0.266,0.573,0.074);
+		ink = max(paired*0.96,trim*0.84)+frame*(0.27+accent*0.14);
+		tint = mix(vec3(0.27,0.09,0.06),vec3(1.0,0.49,0.26),clamp(max(paired*1.25,trim)+frame*0.41,0.0,1.0));
+		if (mode == 3) {
+			tint = mix(tint,vec3(1.0,0.84,0.60),contact*paired*0.67);
+			ink += contact*paired*0.37;
 		}
 	} else if (mode == 2) {
 		// Wind: elongated, translucent needles in an inward sweep, not a warning frame.

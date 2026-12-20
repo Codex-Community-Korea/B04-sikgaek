@@ -482,8 +482,8 @@ func position_rear():
 	$Rear.global_position = center + offset
 	$Rear.look_at(center)
 
-func crossing_blocks_foot(position: Vector3) -> bool:
-	return stage_hazards.blocks_foot(position)
+func crossing_blocks_foot(position: Vector3, stone: int = -1) -> bool:
+	return stage_hazards.blocks_foot(position,stone)
 
 func _physics_process(delta):
 	if tour.active:
@@ -579,6 +579,27 @@ func opening_tip() -> String:
 		return key+" 키를 놓으면 디뎌요."
 	return "발자국이 보이면 "+key+" 키를 짧게 눌러 디뎌요."
 
+var qa_active_wind_key := 0
+
+func qa_counter_storm() -> void:
+	# The verification walker reacts to the same signed warning as a player.
+	var wanted := 0
+	if stage_hazards.gust_phase in [1,2]:
+		wanted=KEY_D if stage_hazards.gust_side<0.0 else KEY_A
+	if qa_active_wind_key==wanted:
+		return
+	if qa_active_wind_key!=0:
+		var released:=InputEventKey.new()
+		released.physical_keycode=qa_active_wind_key
+		released.pressed=false
+		get_viewport().push_input(released)
+	qa_active_wind_key=wanted
+	if wanted!=0:
+		var pressed:=InputEventKey.new()
+		pressed.physical_keycode=wanted
+		pressed.pressed=true
+		get_viewport().push_input(pressed)
+
 func verify():
 	for tick in 5:
 		await get_tree().physics_frame
@@ -599,7 +620,8 @@ func verify():
 	for n in path.steps.size():
 		# The verification walker respects a live animal; it does not bypass
 		# collision or inject a new foot while another body occupies the path.
-		var restart_input: bool = stage_hazards.wildlife_phase in [1,2] or player.deer_foot_check()
+		qa_counter_storm()
+		var restart_input: bool = stage_hazards.wildlife_phase in [1,2] or player.deer_foot_check() or player.wind_falter_time>0.005
 		if restart_input:
 			if player.holding:
 				var cancel_hold := InputEventKey.new()
@@ -607,7 +629,7 @@ func verify():
 				cancel_hold.pressed = true
 				get_viewport().push_input(cancel_hold)
 			for wait in 195:
-				if stage_hazards.wildlife_phase not in [1,2] and not player.deer_foot_check() and player.return_time<=0.0:
+				if stage_hazards.wildlife_phase not in [1,2] and not player.deer_foot_check() and player.return_time<=0.0 and player.wind_falter_time<=0.005:
 					break
 				await get_tree().physics_frame
 		var i: int = 1-n%2
@@ -621,6 +643,7 @@ func verify():
 			failures += 1
 		for k in (6 if continuous else 13):
 			await get_tree().physics_frame
+			qa_counter_storm()
 			max_eye = maxf(max_eye,prev_eye.distance_to(player.eyes.global_position))
 			prev_eye = player.eyes.global_position
 		var s = path.stones[path.steps[n]]
@@ -646,6 +669,7 @@ func verify():
 		get_viewport().push_input(e)
 		for k in 2:
 			await get_tree().physics_frame
+			qa_counter_storm()
 			max_eye = maxf(max_eye,prev_eye.distance_to(player.eyes.global_position))
 			prev_eye = player.eyes.global_position
 		longest = maxf(longest,top.distance_to(other))
@@ -661,6 +685,7 @@ func verify():
 		var queued := false
 		for tick in 80:
 			await get_tree().physics_frame
+			qa_counter_storm()
 			if continuous and not queued and n+1<path.steps.size() and player.phase==player.Phase.SWING and player.swing_seconds-player.elapsed<0.085:
 				var buffered_key := InputEventKey.new()
 				buffered_key.physical_keycode = KEY_E if i==0 else KEY_Q

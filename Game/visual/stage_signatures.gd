@@ -136,6 +136,9 @@ func _wind_visual(delta: float, events) -> void:
 	var stage: int=events.gust_phase
 	var side: float=events.gust_side
 	var target:=0.0
+	if d>=Course.STORM and d<Course.STAIRS:
+		side=events.ambient_wind_side if side==0.0 else side
+		target=0.20+0.035*sin(age*1.2)
 	if stage>0 and side!=0.0:
 		# Existing player wind is the only gameplay force. The visual tail has no effect on it.
 		target=0.51 if stage==1 else clampf(0.50+absf(events.pressure)*0.50,0.0,1.0)
@@ -148,7 +151,7 @@ func _wind_visual(delta: float, events) -> void:
 			var arriving: float=events.gust_station(next_gust)-d
 			if arriving>0.0 and arriving<1.6:
 				side=events.gust_direction(next_gust)
-				target=(1.0-smoothstep(0.24,1.6,arriving))*0.29
+				target=maxf(target,(1.0-smoothstep(0.24,1.6,arriving))*0.31)
 	wind_tip=lerpf(wind_tip,target,1.0-exp(-(9.0 if target>wind_tip else 5.4)*delta))
 	if side!=0.0:
 		signed_wind=lerpf(signed_wind,side,1.0-exp(-13.0*delta))
@@ -156,7 +159,7 @@ func _wind_visual(delta: float, events) -> void:
 		wind_tip=0.0
 	wind_alpha=wind_tip
 	last_phase=stage
-	trail.wind_depth_accent=wind_tip if d>=Course.STORM else 0.0
+	trail.wind_depth_accent=clampf((wind_tip-0.24)/0.76,0.0,1.0) if d>=Course.STORM else 0.0
 	for i in grass_sites.size():
 		var site:=grass_sites[i]
 		if absf(-site.z-d)>8.0:

@@ -43,6 +43,14 @@ var fatigue := 0.0
 var camera_roll := 1.0
 var stable_camera := false
 var wind_pressure := 0.0
+var wind_standing_load := 0.0
+var wind_stride_carry := 0.0
+var wind_planted_debt := 0.0
+var wind_falter_time := 0.0
+var wind_falter_sign := 0.0
+var wind_falter_count := 0
+var wind_peak_latched := false
+var wind_counter_required := false
 var heartbeat := AudioStreamPlayer.new()
 var beat_time := 0.0
 var leg_materials: Array[StandardMaterial3D] = []
@@ -127,6 +135,14 @@ func reset():
 	sway = 0
 	fatigue = 0
 	wind_pressure = 0.0
+	wind_standing_load = 0.0
+	wind_stride_carry = 0.0
+	wind_planted_debt = 0.0
+	wind_falter_time = 0.0
+	wind_falter_sign = 0.0
+	wind_falter_count = 0
+	wind_peak_latched = false
+	wind_counter_required = false
 	wet_time_left = 0
 	beat_time = 0
 	heartbeat.stop()
@@ -248,13 +264,13 @@ func terrain(origin: Vector3, ray: Vector3) -> Dictionary:
 	return {"position":point,"normal":normal,"supported":false}
 
 func can_step(i: int, hit: Dictionary) -> bool:
-	if complete or looking or deer_foot_check() or hit.is_empty() or not hit.supported or i not in [0,1] or not contacts[1-i].supported:
+	if complete or looking or deer_foot_check() or wind_falter_time>0.005 or hit.is_empty() or not hit.supported or i not in [0,1] or not contacts[1-i].supported:
 		return false
 	var support := feet[1-i]
 	var offset: Vector3 = facing.inverse() * (hit.position-support)
 	if offset.length()>MAX_SPAN or hit.position.distance_to(contacts[i].position)<0.115:
 		return false
-	if get_parent().has_method("crossing_blocks_foot") and get_parent().crossing_blocks_foot(hit.position):
+	if get_parent().has_method("crossing_blocks_foot") and get_parent().crossing_blocks_foot(hit.position,hit.get("index",-1)):
 		return false
 	var width := offset.x*(i*2-1)
 	# A shuffle, a small cross-step or a step back can save a bad approach.
@@ -356,7 +372,7 @@ func _unhandled_input(event):
 						if holding:
 							withdraw(false)
 						return
-				if not initialized or looking or complete or return_time > 0 or skid!=0 or deer_foot_check() or not queued_hit.is_empty():
+				if not initialized or looking or complete or return_time > 0 or skid!=0 or deer_foot_check() or wind_falter_time>0.005 or not queued_hit.is_empty():
 					return
 				var foot := 0 if key == KEY_Q else 1
 				if phase != Phase.READY:
@@ -422,7 +438,8 @@ func commit_foot(hit: Dictionary):
 	_begin(Phase.SWING)
 
 func lift_foot(foot := -1):
-	# Carry any remaining imbalance into the next stride.
+	# Carry some standing wind load into a deliberately held step, not a tap.
+	wind_stride_carry=wind_standing_load*0.58
 	wet_time_left = 0.0
 	holding = true
 	moving = next if foot<0 else foot
@@ -471,6 +488,7 @@ func _physics_process(delta):
 		else:
 			sway = move_toward(sway,0,delta*2.8)
 			fatigue = move_toward(fatigue,0,delta*(0.8 if phase==Phase.READY else 0.12))
+		update_standing_wind(delta)
 		feedback(delta)
 		update_heading(delta)
 	super._physics_process(delta)
@@ -510,6 +528,44 @@ func _physics_process(delta):
 	if rejected_aim_uv.is_finite() and return_time<=0:
 		_aim()
 
+func update_standing_wind(delta: float) -> void:
+	var support_safe := phase==Phase.READY and not holding and not stumble and return_time<=0.0 and skid==0.0 and not complete
+	if support_safe:
+		support_safe=contacts.size()==2 and contacts[0].get("supported",false) and contacts[1].get("supported",false)
+	var direction := signf(wind_pressure)
+	var input := float(int(right)-int(left))
+	var relative := input*direction
+	var aim := 0.0
+	var heavy := support_safe and absf(wind_pressure)>=0.76
+	wind_counter_required=heavy or wind_falter_time>0.005
+	if absf(wind_pressure)<0.32:
+		wind_peak_latched=false
+	if support_safe and absf(wind_pressure)>0.49:
+		var load := smoothstep(0.49,0.95,absf(wind_pressure))
+		var leverage := 0.16 if relative<0.0 else (1.0 if relative>0.0 else 0.82)
+		aim=direction*0.43*load*leverage
+	if heavy and not wind_peak_latched and wind_falter_time<=0.005:
+		var unsteady := 3.00+1.65*maxf(0.0,relative)
+		if relative<0.0:
+			wind_planted_debt=move_toward(wind_planted_debt,0.0,delta*5.4)
+		else:
+			wind_planted_debt=minf(1.0,wind_planted_debt+delta*unsteady)
+		if wind_planted_debt>=0.98:
+			wind_peak_latched=true
+			wind_planted_debt=0.0
+			wind_falter_time=0.52
+			wind_falter_sign=direction
+			wind_falter_count+=1
+	else:
+		wind_planted_debt=move_toward(wind_planted_debt,0.0,delta*3.3)
+	if wind_falter_time>0.0:
+		# A brace is a recoverable planting penalty, not another fall/foot move.
+		# The signed corrective key regains readiness roughly twice as fast.
+		var recover := 2.45 if input*wind_falter_sign<0.0 else 1.0
+		wind_falter_time=maxf(0.0,wind_falter_time-delta*recover)
+		aim=lerpf(aim,wind_falter_sign*0.43,0.58*smoothstep(0.08,0.42,wind_falter_time))
+	wind_standing_load=lerpf(wind_standing_load,aim,1.0-exp(-(10.0 if absf(aim)>0.0 else 8.4)*delta))
+
 func balance_foot(delta: float):
 	held_time += delta
 	var support := feet[1-moving]
@@ -524,7 +580,8 @@ func balance_foot(delta: float):
 	drift += contacts[1-moving].downhill*0.32
 	var correction := (int(right)-int(left))*1.48
 	var baseline_sway := sway+delta*(drift*(1.0+load_risk+fatigue)+correction+sway*0.38)
-	var wind_push := wind_pressure*delta*0.58
+	var carry := wind_stride_carry*delta*1.72*smoothstep(0.20,0.32,held_time)*(1.0-smoothstep(0.48,0.63,held_time))
+	var wind_push := wind_pressure*delta*0.58+carry
 	# A gust can press a lifted foot, but cannot on its own push past the release limit.
 	var signed_room := maxf(0.0,0.64-baseline_sway*signf(wind_push))
 	wind_push = signf(wind_push)*minf(absf(wind_push),signed_room)
@@ -638,7 +695,7 @@ func feedback(delta: float):
 	rig.brace_pulse = 0.25*sin(PI*smoothstep(0.0,0.32,skid_time)) if skid!=0 else 0.0
 	var danger := maxf(fatigue,absf(sway))
 	rig.strain = lerpf(rig.strain, (0.32+danger*0.68) if holding or stumble else 0.0,1-exp(-10*delta))
-	rig.sway = sway + sin(held_time*26)*danger*danger*0.055 + wind_pressure*0.16 + wildlife_recoil_side*brush*0.53
+	rig.sway = sway + wind_standing_load*0.72 + sin(held_time*26)*danger*danger*0.055 + wind_pressure*0.16 + wildlife_recoil_side*brush*0.53
 	var counter_scene = get_parent()
 	var rear_target := 0.0
 	var active_view := get_viewport().get_camera_3d()

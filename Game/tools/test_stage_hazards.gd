@@ -51,9 +51,13 @@ func wildlife(scene):
 	var waiting: float = event.crossing_time(1.0/60.0,scene)
 	check(scene.crossing==0 and event.wildlife_phase==0 and not event.sign_animal.visible and is_zero_approx(waiting),"distant deer quietly waits on its verge with no false warning")
 	scene.distance_m = d-1.22
+	check(event.crossing_time(1.0/60.0,scene)==0.0 and not event.sign_animal.visible,"near stationary pair does not provoke deer")
+	player.lift_foot(foot)
 	var ready: float = event.crossing_time(1.0/60.0,scene)
-	event.tick(1.0/60.0,scene.distance_m,scene)
-	check(ready>0.0 and event.wildlife_phase==1 and event.sign_animal.visible,"near approach starts the committed warning, not a crossing already in progress")
+	scene.update_events(ready,scene.distance_m,player.pelvis)
+	event.tick(ready,scene.distance_m,scene)
+	check(ready>0.0 and event.wildlife_phase==1 and event.sign_animal.visible,"actual foot lift begins the committed warning")
+	player.withdraw(false)
 	var crossing_o: float = Course.center(d)
 	var t := clampf((p.x-crossing_o+2.4)/4.8,0.02,0.98)
 	scene.elapsed = Course.DEER_WARNING+Course.DEER_TRAVERSE*t
