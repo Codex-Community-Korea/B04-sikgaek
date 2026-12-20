@@ -88,6 +88,8 @@ func close_menu():
 func _input(event):
 	if not panel or not (event is InputEventKey and event.pressed and not event.echo):
 		return
+	if scene_root.ui_managed_escape and get_tree().paused and not panel.visible:
+		return
 	var key: Key = event.physical_keycode if event.physical_keycode else event.keycode
 	if event.ctrl_pressed and key in STAGE_KEYS and not scene_root.tour.active:
 		get_viewport().set_input_as_handled()

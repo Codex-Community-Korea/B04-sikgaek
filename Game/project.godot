@@ -11,7 +11,7 @@ config_version=5
 [application]
 
 config/name="돌길 미리보기"
-run/main_scene="res://player/trail/MountainTrail.tscn"
+run/main_scene="res://ui/run_shell.tscn"
 config/features=PackedStringArray("4.8")
 
 [rendering]

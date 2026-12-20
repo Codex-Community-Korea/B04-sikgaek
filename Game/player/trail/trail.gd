@@ -4,6 +4,7 @@ var started := -1.0
 var finish := -1.0
 signal run_finished(summary: Dictionary)
 signal restart_requested
+var ui_managed_escape := false
 const ENDING_PAUSE_S := 1.65
 var _ending_summary: Dictionary = {}
 var _ending_wait := 0.0
@@ -255,7 +256,8 @@ func _input(event):
 			return
 		match key:
 			KEY_ESCAPE:
-				get_tree().quit()
+				if not ui_managed_escape:
+					get_tree().quit()
 			KEY_P:
 				set_automatic_rear(not automatic_rear)
 				get_viewport().set_input_as_handled()

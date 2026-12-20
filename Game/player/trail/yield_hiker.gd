@@ -1,6 +1,7 @@
 extends Node3D
 
 const Route = preload("res://route.gd")
+const Verge = preload("res://visual/trailside.gd")
 const WalkerRig = preload("res://player/rig.gd")
 const WAIT_GAP := 1.36
 const BRUSH_GAP := 0.70
@@ -34,6 +35,17 @@ var signal_mark := MeshInstance3D.new()
 var turnout_marks: Array[MeshInstance3D] = []
 var bays: Array[Dictionary] = []
 var bay_cursor := 0
+# Turnouts are reusable support geometry; the clock belongs to arriving groups.
+var active_bay: Dictionary = {}
+var wave_clock := 0.0
+var wave_ready := 0.0
+var waves_started := 0
+var waves_retired := 0
+var temperament := 0
+var observed_still_s := 0.0
+var last_player_meter := INF
+var wildlife_waiting := false
+var opening_group := false
 var state := State.ABSENT
 var meters := 0.0
 var lateral := 0.0
@@ -156,7 +168,7 @@ func reset_queue() -> void:
 
 func tick_queue(delta: float, player, player_m: float, bay: Dictionary, passing_lane: float) -> void:
 	# The rough single-file section can build an actual queue, not a timer penalty.
-	if bay.profile!=0:
+	if bay.profile!=0 and not opening_group:
 		return
 	var grounded_wait: bool = state==State.WAIT and absf(bay.meters-player_m)<3.8 and not player.holding and not player.stumble and player.phase==player.Phase.READY and player.contacts[0].supported and player.contacts[1].supported
 	queue_wait_age = queue_wait_age+delta if grounded_wait else 0.0
@@ -167,6 +179,8 @@ func tick_queue(delta: float, player, player_m: float, bay: Dictionary, passing_
 		queue_actor.show()
 	var passing: bool = state in [State.PASSING,State.CLEAR]
 	var desired_lane: float = passing_lane if passing and queue_m>bay.meters-3.25 else 0.0
+	if opening_group and player.steps<2:
+		desired_lane = queue_lateral
 	queue_lateral = move_toward(queue_lateral,desired_lane,1.0*delta)
 	var leave_space: float = meters-QUEUE_SPACING
 	if passing and absf(queue_m-player_m)<1.3:
@@ -337,6 +351,16 @@ func discover_bay(window: Vector2,player) -> Dictionary:
 
 func reset():
 	reset_queue()
+	active_bay = {}
+	wave_clock = 0.0
+	wave_ready = 0.0
+	waves_started = 0
+	waves_retired = 0
+	temperament = 0
+	observed_still_s = 0.0
+	last_player_meter = INF
+	wildlife_waiting = false
+	opening_group = false
 	chatter.reset_encounter(true)
 	queue_passes = 0
 	brush_done = false
@@ -409,27 +433,55 @@ func proactive_lane(player, bay: Dictionary, player_m: float) -> float:
 			if clean:
 				return lane
 	return 0.0
+func available_turnout(player_m: float) -> int:
+	for i in bays.size():
+		var b: Dictionary = bays[i]
+		var lead: float = [9.1,5.3,4.4,6.0][b.profile]
+		if player_m >= b.meters-lead and player_m <= b.meters+1.35:
+			return i
+	return -1
+
+func active_wildlife_near(player_m: float) -> bool:
+	var world = get_parent()
+	if world.crossing<0 or world.stage_hazards.wildlife_phase not in [1,2]:
+		return false
+	var crossing_m: float = Route.CROSSINGS[world.crossing]
+	return absf(crossing_m-player_m)<3.25 or (state!=State.ABSENT and absf(crossing_m-meters)<3.5)
+
 func tick(delta: float, player, player_m: float):
-	if bay_cursor>=bays.size() or not player.initialized or player.complete:
+	if not player.initialized or player.complete:
 		chatter.tick(delta)
 		clear_pressure(true)
 		hide()
 		return
-	var bay: Dictionary = bays[bay_cursor]
+	wave_clock += delta
+	wildlife_waiting = active_wildlife_near(player_m)
+	var still: bool = player.phase==player.Phase.READY and not player.holding and not player.stumble and (not is_finite(last_player_meter) or absf(player_m-last_player_meter)<delta*0.20)
+	last_player_meter = player_m
+	observed_still_s = observed_still_s+delta if still else 0.0
 	if state==State.ABSENT:
-		var lead: float = [9.1,5.3,4.4,6.0][bay.profile]
-		if player_m<bay.meters-lead:
+		# No invisible respawn of an active actor. An empty slot accepts one new group.
+		var at_opening: bool = waves_started==0 and player_m<0.65 and player.steps==0 and not player.stumble
+		if not at_opening and (player_m<17.61 or player_m>Route.FINISH-2.4 or wave_clock<wave_ready or wildlife_waiting or player.stumble):
 			return
-		if player_m>bay.meters+2.0:
-			bay_cursor+=1
-			return
-		meters = maxf(0.0,player_m-(4.60 if bay.profile==EARLY_WOODS_PROFILE else 5.8))
-		lateral = 0.0
+		opening_group = at_opening
+		bay_cursor = available_turnout(player_m)
+		active_bay = bays[bay_cursor] if bay_cursor>=0 else {"profile":-1,"meters":float(Route.FINISH)+3.0,"side":0.0,"index":-1}
+		var home_profile: int = active_bay.profile if active_bay.profile>=0 else 0
+		temperament = posmod(home_profile+waves_started,OUTFITS.size())
+		if not opening_group:
+			waves_started += 1
+		meters = -1.95 if opening_group else maxf(0.0,player_m-(4.60 if active_bay.profile==EARLY_WOODS_PROFILE else 5.8))
+		lateral = 0.29 if opening_group else 0.0
+		if opening_group:
+			queue_m = meters-QUEUE_SPACING
+			queue_lateral = -0.34
+			queue_actor.show()
 		gait = 0.0
 		active_lane = 0.0
 		checked_lane_wait = 0.0
 		last_pass_automatic = false
-		dress(bay.profile)
+		dress(temperament)
 		brush_done = false
 		brush_time = 0.0
 		brush_strength = 0.0
@@ -439,24 +491,50 @@ func tick(delta: float, player, player_m: float):
 		gesture_weight = 0.0
 		state = State.APPROACH
 		show()
+	if active_bay.index<0 and state in [State.APPROACH,State.WAIT]:
+		var newly_reached := available_turnout(player_m)
+		if newly_reached>=0:
+			bay_cursor = newly_reached
+			active_bay = bays[bay_cursor]
+	var bay := active_bay
+	var has_turnout: bool = bay.index>=0
+	if opening_group and waves_started==0 and has_turnout:
+		waves_started = 1
+	var quiet_opening: bool = opening_group and (player.steps<2 or player_m<3.2)
+	if wildlife_waiting:
+		# A nearby animal actually entering the path pauses walkers in place.
+		# Their route, identity and queued spacing never get replaced by the cue.
+		clear_pressure(true)
+		signal_mark.hide()
+		show_turnout(-1)
+		gesture_weight = move_toward(gesture_weight,0.0,5.6*delta)
+		brush_strength = 0.0
+		gait = move_toward(gait,0.0,4.4*delta)
+		pose(delta)
+		chatter.tick(delta)
+		chatter.panel.hide()
+		return
 	var gap := player_m-meters
-	var yielded := player_yielded(player,bay,player_m)
+	var yielded: bool = has_turnout and player_yielded(player,bay,player_m)
 	# Only the narrow-path hiker checks in closer after a full open-hand signal.
-	var checkin: bool = bay.profile==0 and gesture_done and absf(bay.meters-player_m)<3.8 and not yielded and not player.stumble and not player.holding and player.phase==player.Phase.READY and player.contacts[0].supported and player.contacts[1].supported
-	var wait_gap: float = BRUSH_GAP if checkin and gesture_time>1.90 else WAIT_GAP
+	var checkin: bool = bay.profile==0 and temperament==0 and observed_still_s>0.36 and gesture_done and absf(bay.meters-player_m)<3.8 and not yielded and not player.stumble and not player.holding and player.phase==player.Phase.READY and player.contacts[0].supported and player.contacts[1].supported
+	var natural_gap: float = 1.88 if quiet_opening else [WAIT_GAP,1.28,1.56,1.44][temperament]
+	var wait_gap: float = BRUSH_GAP if checkin and gesture_time>1.90 else natural_gap
 	var passing_lane: float = active_lane if active_lane != 0.0 else -bay.side*HIKER_LANE
 	var desired_lane := passing_lane if state==State.PASSING or state==State.CLEAR or state==State.PAUSED_AT_TURNOUT else 0.0
+	if quiet_opening:
+		desired_lane = lateral
 	lateral = move_toward(lateral,desired_lane,delta*0.85)
 	var before := meters
 	match state:
 		State.APPROACH,State.WAIT:
 			if gap>wait_gap+0.03:
 				state = State.APPROACH
-				var pace: float = lerpf(1.02,APPROACH_SPEED,smoothstep(WAIT_GAP,4.55,gap))*[1.0,1.13,0.93,1.06][bay.profile]
+				var pace: float = lerpf(1.02,APPROACH_SPEED,smoothstep(WAIT_GAP,4.55,gap))*[1.0,1.13,0.93,1.06][temperament]
 				# A closer check-in uses a careful half-step, never a lunge.
 				if wait_gap<WAIT_GAP and gap<WAIT_GAP+0.12:
 					pace = 0.66
-				meters = move_toward(meters,player_m-wait_gap,delta*pace)
+				meters = move_toward(meters,maxf(meters,player_m-wait_gap),delta*pace)
 			else:
 				state = State.WAIT
 				checked_lane_wait = maxf(0.0,checked_lane_wait-delta)
@@ -464,7 +542,7 @@ func tick(delta: float, player, player_m: float):
 					active_lane = -bay.side*(0.68 if bay.profile==EARLY_WOODS_PROFILE else HIKER_LANE)
 					state = State.PASSING
 					clear_pressure(true)
-				elif checked_lane_wait<=0.0:
+				elif has_turnout and checked_lane_wait<=0.0:
 					checked_lane_wait = 0.29
 					active_lane = proactive_lane(player,bay,player_m)
 					if active_lane!=0.0:
@@ -473,7 +551,7 @@ func tick(delta: float, player, player_m: float):
 						clear_pressure(true)
 			# A patient walker pauses on the real shoulder after the player leaves
 			# the meeting, so it cannot consume every downstream encounter.
-			if player_m>bay.meters+2.35 and state in [State.APPROACH,State.WAIT]:
+			if has_turnout and player_m>bay.meters+2.35 and state in [State.APPROACH,State.WAIT]:
 				active_lane = bay.side*HIKER_LANE
 				state = State.PAUSED_AT_TURNOUT
 				clear_pressure(true)
@@ -503,7 +581,7 @@ func tick(delta: float, player, player_m: float):
 	var previous_clock := clock
 	clock += maxf(0.0,meters-before)*TAU/0.96
 	var actual_gap := player_m-meters
-	if yielded or state not in [State.APPROACH,State.WAIT] or player.stumble:
+	if quiet_opening or yielded or state not in [State.APPROACH,State.WAIT] or player.stumble:
 		clear_pressure()
 	else:
 		var raw_close := clampf((previous_gap-actual_gap)/maxf(delta,0.001),0.0,APPROACH_SPEED) if is_finite(previous_gap) else 0.0
@@ -513,16 +591,16 @@ func tick(delta: float, player, player_m: float):
 		var nearness := 1.0-smoothstep(WAIT_GAP,4.9,actual_gap)
 		var target := 0.58*nearness if state==State.WAIT else minf(1.0,nearness*(0.76+0.31*closing_speed/APPROACH_SPEED))
 		set_pressure(lerpf(pressure,target,1.0-exp(-4.0*delta)),comfort_view or player.camera_roll<=0.02)
-	if not mute_approach and not player.stumble and (bay.profile!=EARLY_WOODS_PROFILE or player_m<WOODS_CUE_END_M) and speed>0.12 and floori(clock/PI)>floori(previous_clock/PI):
+	if not quiet_opening and not mute_approach and not player.stumble and (bay.profile!=EARLY_WOODS_PROFILE or player_m<WOODS_CUE_END_M) and speed>0.12 and floori(clock/PI)>floori(previous_clock/PI):
 		var source: AudioStreamPlayer3D = foot_audio[posmod(floori(clock/PI),2)]
 		source.global_position = Route.slope(Vector2(Route.center(meters)+lateral,meters))
 		source.pitch_scale = 0.90 if source==foot_audio[0] else 1.02
 		source.play()
-	var close: bool = (bay.profile!=EARLY_WOODS_PROFILE or player_m<WOODS_CUE_END_M) and actual_gap<4.10 and actual_gap>0.40 and state in [State.APPROACH,State.WAIT]
-	var turnout_valid := close and absf(bay.meters-player_m)<4.0
+	var close: bool = not quiet_opening and (bay.profile!=EARLY_WOODS_PROFILE or player_m<WOODS_CUE_END_M) and actual_gap<4.10 and actual_gap>0.40 and state in [State.APPROACH,State.WAIT]
+	var turnout_valid: bool = has_turnout and close and absf(bay.meters-player_m)<4.0
 	signal_mark.visible = close
 	show_turnout(bay_cursor if turnout_valid else -1)
-	if turnout_valid and not gesture_done and actual_gap<2.4:
+	if turnout_valid and not gesture_done and actual_gap<2.4 and (temperament!=2 or observed_still_s>0.30):
 		gesture_done = true
 		gesture_count += 1
 		gesture_time = 0.0
@@ -548,21 +626,25 @@ func tick(delta: float, player, player_m: float):
 	pose(delta)
 	tick_queue(delta,player,player_m,bay,passing_lane)
 	chatter.tick(delta)
-	if not player.stumble:
+	if not quiet_opening and not player.stumble:
 		if turnout_valid and state==State.WAIT:
 			if queue_actor.visible and meters-queue_m <= QUEUE_SPACING+0.12:
-				chatter.try_event("queue",queue_actor.body,bay.profile)
+				chatter.try_event("queue",queue_actor.body,temperament)
 			elif bay.profile!=0 or (gesture_done and gesture_time>5.3):
-				chatter.try_event("wait",actor.body,bay.profile)
+				chatter.try_event("wait",actor.body,temperament)
 		elif state==State.PASSING and absf(actual_gap)<2.0:
-			chatter.try_event("pass",actor.body,bay.profile)
+			chatter.try_event("pass",actor.body,temperament)
 
 func retire():
 	reset_queue()
 	chatter.reset_encounter()
 	clear_pressure(true)
 	state = State.ABSENT
-	bay_cursor += 1
+	active_bay = {}
+	opening_group = false
+	waves_retired += 1
+	# Vary cadence deterministically; the clock never forces an outcome.
+	wave_ready = wave_clock + [7.0,8.1,8.9][posmod(waves_retired-1,3)]
 	hide()
 
 func nearby() -> bool:
@@ -586,6 +668,8 @@ func plant_hiker(walker_rig, progress: float, side: float, cycle: float, stride:
 		var p := base+facing*Vector3((foot*2-1)*0.137,0,cos(angle)*stride*0.23)
 		var ground: Dictionary = route.pick(p+Vector3.UP*0.75,Vector3.DOWN)
 		var height := Route.height(-p.z)-Route.BED_DEPTH
+		if -p.z<0.0:
+			height = Verge.ground_surface(p.x-Route.center(-p.z),-p.z).y
 		if not ground.is_empty() and route.stones[ground.index].kind!=Route.BLOCK:
 			height = ground.point.y
 		p.y = height+lift*0.12+(0.045*dip if foot==1 else 0.0)
