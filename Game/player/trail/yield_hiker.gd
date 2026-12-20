@@ -7,13 +7,15 @@ const SHOULDER_OFFSET := 0.28
 const HIKER_LANE := 0.53
 const APPROACH_SPEED := 2.00
 const PASS_SPEED := 1.74
-const WINDOWS := [Vector2(13.0,28.0),Vector2(53.0,67.0)]
-enum State { ABSENT, APPROACH, WAIT, PASSING, CLEAR }
+const WINDOWS := [Vector2(13.0,28.0),Vector2(53.0,67.0),Vector2(68.0,80.0)]
+const OUTFITS := [Color("407f78"), Color("a87d48"), Color("625b8d")]
+const PASS_SIDE_MIN := 0.64
+enum State { ABSENT, APPROACH, WAIT, PASSING, CLEAR, PAUSED_AT_TURNOUT }
 
 var route
 var actor = WalkerRig.new()
-var signal_mark := Label3D.new()
-var side_mark := Label3D.new()
+var signal_mark := MeshInstance3D.new()
+var turnout_marks: Array[MeshInstance3D] = []
 var bays: Array[Dictionary] = []
 var bay_cursor := 0
 var state := State.ABSENT
@@ -22,6 +24,11 @@ var lateral := 0.0
 var gait := 0.0
 var clock := 0.0
 var passed_count := 0
+var checked_lane_wait := 0.0
+var active_lane := 0.0
+var last_pass_automatic := false
+var coat_materials: Array[StandardMaterial3D] = []
+var coat_colors: Array[Color] = []
 
 signal pressure_changed(value: float)
 
@@ -67,12 +74,15 @@ func setup(course, player):
 				var mat := original.duplicate() as StandardMaterial3D
 				mat.albedo_color = shade.lerp(Color("407f78"),0.82)
 				piece.material_override = mat
-	configure_label(signal_mark,"!",66)
-	configure_label(side_mark,"양보 자리",38)
+				coat_materials.append(mat)
+				coat_colors.append(shade)
+	build_signal_marker()
 	for window: Vector2 in WINDOWS:
 		var bay := discover_bay(window,player)
 		if not bay.is_empty():
+			bay.profile = WINDOWS.find(window)
 			bays.append(bay)
+			turnout_marks.append(build_turnout_mark(bay))
 	print("Courtesy bays verified against route reach geometry: ",bays.size())
 	if OS.is_debug_build() or "--playtest" in OS.get_cmdline_user_args():
 		var playtest = load("res://player/trail/courtesy_playtest.gd").new()
@@ -118,16 +128,64 @@ func clear_pressure(stop_audio := false):
 	if stop_audio:
 		for source in foot_audio:
 			source.stop()
-func configure_label(label: Label3D, caption: String, font_size: int):
-	label.text = caption
-	label.font_size = font_size
-	label.outline_size = 9
-	label.pixel_size = 0.0048
-	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	label.modulate = Color("f7e3ad")
-	label.no_depth_test = false
-	label.hide()
-	add_child(label)
+func build_signal_marker():
+	var beacon := SphereMesh.new()
+	beacon.radius = 0.06
+	beacon.height = 0.155
+	beacon.radial_segments = 4
+	beacon.rings = 2
+	var signal_material := StandardMaterial3D.new()
+	signal_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	signal_material.albedo_color = Color("94d7cf")
+	signal_mark.mesh = beacon
+	signal_mark.material_override = signal_material
+	signal_mark.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(signal_mark)
+	signal_mark.hide()
+
+func build_turnout_mark(bay: Dictionary) -> MeshInstance3D:
+	# Mark the actual selected stone. Vertices individually follow its collision mesh.
+	var rock = route.stones[bay.index]
+	var origin := Vector2(bay.position.x,-bay.position.z)
+	var direction := Vector2(bay.side,0.0)
+	var work := SurfaceTool.new()
+	work.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var count := 0
+	for lane in [-0.085,0.040]:
+		var tip := origin+direction*(float(lane)+0.062)
+		var wing_center := origin+direction*float(lane)
+		for along in [-0.105,0.105]:
+			var end := wing_center+Vector2(0.0,float(along))
+			var edge := (tip-end).orthogonal().normalized()*0.011
+			var points := [end-edge,end+edge,tip+edge,end-edge,tip+edge,tip-edge]
+			var face := PackedVector3Array()
+			for point: Vector2 in points:
+				var sampled: Vector3 = route.top_at(rock,point)
+				if sampled.is_finite():
+					face.append(sampled+Vector3.UP*0.007)
+			if face.size()!=6:
+				continue
+			for p: Vector3 in face:
+				work.add_vertex(p)
+			count += face.size()
+	var mark := MeshInstance3D.new()
+	mark.name = "TurnoutPaint"+str(bay.profile)
+	if count>0:
+		work.generate_normals()
+		mark.mesh = work.commit()
+	var paint := StandardMaterial3D.new()
+	paint.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	paint.cull_mode = BaseMaterial3D.CULL_DISABLED
+	paint.albedo_color = Color("d7ad59")
+	mark.material_override = paint
+	mark.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mark)
+	mark.hide()
+	return mark
+
+func show_turnout(selected: int):
+	for i in turnout_marks.size():
+		turnout_marks[i].visible = i==selected
 
 func stone_contact(idx: int, player) -> Dictionary:
 	var rock = route.stones[idx]
@@ -179,11 +237,14 @@ func reset():
 	bay_cursor = 0
 	state = State.ABSENT
 	passed_count = 0
+	active_lane = 0.0
+	checked_lane_wait = 0.0
+	last_pass_automatic = false
 	gait = 0.0
 	clock = 0.0
 	hide()
 	signal_mark.hide()
-	side_mark.hide()
+	show_turnout(-1)
 
 func set_survey(active: bool):
 	if active:
@@ -197,6 +258,42 @@ func player_yielded(player, bay: Dictionary, player_m: float) -> bool:
 		return false
 	return (player.contacts[0].get("index",-1)==bay.index or player.contacts[1].get("index",-1)==bay.index) and 		((player.feet[0].x+player.feet[1].x)*0.5-Route.center(player_m))*bay.side>=SHOULDER_OFFSET
 
+func dress(profile: int):
+	for i in coat_materials.size():
+		coat_materials[i].albedo_color = coat_colors[i].lerp(OUTFITS[profile],0.82)
+
+# Try an actual parallel lane only when a stopped player's torso and grounded
+# boots are clear of it. Sample three separated real stone footholds.
+func proactive_lane(player, bay: Dictionary, player_m: float) -> float:
+	if bay.profile != 1 or absf(player_m-bay.meters)>1.10 or Route.walking_profile(player_m)!=0:
+		return 0.0
+	if player.holding or player.phase!=player.Phase.READY or player.stumble:
+		return 0.0
+	if not player.contacts[0].supported or not player.contacts[1].supported:
+		return 0.0
+	var body_x: float = player.pelvis.x - Route.center(player_m)
+	for side in [-bay.side,bay.side]:
+		for width in [0.68,0.87]:
+			var lane: float = side*width
+			if absf(body_x-lane)<PASS_SIDE_MIN:
+				continue
+			var clean := true
+			for march in [-0.38,0.05,0.44]:
+				var d := player_m+float(march)
+				var x := Route.center(d)+lane
+				var grounded := false
+				for delta_x in [0.0,-0.12,0.12]:
+					var at := Route.slope(Vector2(x+float(delta_x),d))
+					var hit: Dictionary = route.pick(at+Vector3.UP*0.75,Vector3.DOWN)
+					if not hit.is_empty() and hit.normal.y>0.70 and route.stones[hit.index].kind==Route.STABLE:
+						grounded = true
+						break
+				if not grounded:
+					clean = false
+					break
+			if clean:
+				return lane
+	return 0.0
 func tick(delta: float, player, player_m: float):
 	if bay_cursor>=bays.size() or not player.initialized or player.complete:
 		clear_pressure(true)
@@ -204,7 +301,7 @@ func tick(delta: float, player, player_m: float):
 		return
 	var bay: Dictionary = bays[bay_cursor]
 	if state==State.ABSENT:
-		var lead := 9.1 if bay_cursor==0 else 3.8
+		var lead: float = [9.1,5.3,4.4][bay.profile]
 		if player_m<bay.meters-lead:
 			return
 		if player_m>bay.meters+2.0:
@@ -213,39 +310,60 @@ func tick(delta: float, player, player_m: float):
 		meters = maxf(0.0,player_m-5.8)
 		lateral = 0.0
 		gait = 0.0
+		active_lane = 0.0
+		checked_lane_wait = 0.0
+		last_pass_automatic = false
+		dress(bay.profile)
 		state = State.APPROACH
 		show()
 	var gap := player_m-meters
 	var yielded := player_yielded(player,bay,player_m)
-	var passing_lane: float = -bay.side*HIKER_LANE
-	var desired_lane := passing_lane if state==State.PASSING or state==State.CLEAR else 0.0
+	var passing_lane: float = active_lane if active_lane != 0.0 else -bay.side*HIKER_LANE
+	var desired_lane := passing_lane if state==State.PASSING or state==State.CLEAR or state==State.PAUSED_AT_TURNOUT else 0.0
 	lateral = move_toward(lateral,desired_lane,delta*0.85)
 	var before := meters
 	match state:
 		State.APPROACH,State.WAIT:
 			if gap>WAIT_GAP+0.03:
 				state = State.APPROACH
-				var pace := lerpf(1.02,APPROACH_SPEED,smoothstep(WAIT_GAP,4.55,gap))
+				var pace: float = lerpf(1.02,APPROACH_SPEED,smoothstep(WAIT_GAP,4.55,gap))*[1.0,1.13,0.93][bay.profile]
 				meters = move_toward(meters,player_m-WAIT_GAP,delta*pace)
 			else:
 				state = State.WAIT
+				checked_lane_wait = maxf(0.0,checked_lane_wait-delta)
 				if yielded:
+					active_lane = -bay.side*HIKER_LANE
 					state = State.PASSING
 					clear_pressure(true)
-			# Ignoring is safe; the hiker never fades while waiting nearby.
-			if player_m>bay.meters+5.5 and gap>3.6:
-				retire()
-				return
+				elif checked_lane_wait<=0.0:
+					checked_lane_wait = 0.29
+					active_lane = proactive_lane(player,bay,player_m)
+					if active_lane!=0.0:
+						last_pass_automatic = true
+						state = State.PASSING
+						clear_pressure(true)
+			# A patient walker pauses on the real shoulder after the player leaves
+			# the meeting, so it cannot consume every downstream encounter.
+			if player_m>bay.meters+2.35 and state in [State.APPROACH,State.WAIT]:
+				active_lane = bay.side*HIKER_LANE
+				state = State.PAUSED_AT_TURNOUT
+				clear_pressure(true)
 		State.PASSING:
 			var player_offset: float = player.pelvis.x-Route.center(player_m)
-			if absf(lateral-passing_lane)<0.04 and (gap>0.82 or absf(player_offset-lateral)>0.58 or gap< -0.95):
-				meters += delta*PASS_SPEED
+			if absf(lateral-passing_lane)<0.04 and (gap>0.82 or absf(player_offset-lateral)>(PASS_SIDE_MIN if last_pass_automatic else 0.58) or gap< -0.95):
+				meters += delta*PASS_SPEED*(1.12 if last_pass_automatic else 1.0)
 			if meters>player_m+1.40:
 				passed_count+=1
 				state = State.CLEAR
 		State.CLEAR:
-			meters += delta*PASS_SPEED
+			meters += delta*PASS_SPEED*(1.12 if last_pass_automatic else 1.0)
 			if meters>player_m+7.0 or meters>bay.meters+14.0:
+				retire()
+				return
+		State.PAUSED_AT_TURNOUT:
+			# Do not snap backwards: stop near whichever part of the turnout we reached.
+			meters = move_toward(meters,maxf(meters,bay.meters+0.65),delta*0.90)
+			if player_m>bay.meters+7.0:
 				retire()
 				return
 	if meters>=Route.FINISH:
@@ -273,8 +391,7 @@ func tick(delta: float, player, player_m: float):
 		source.play()
 	var close := actual_gap<3.20 and actual_gap>0.40 and state in [State.APPROACH,State.WAIT]
 	signal_mark.visible = close
-	side_mark.visible = close and absf(bay.meters-player_m)<4.0
-	side_mark.global_position = bay.position+Vector3.UP*0.32
+	show_turnout(bay_cursor if close and absf(bay.meters-player_m)<4.0 else -1)
 	pose(delta)
 
 func retire():
@@ -307,4 +424,4 @@ func pose(delta: float):
 	for foot in 2:
 		hip.y = minf(hip.y,actor.max_hip_y(hip,feet[foot],foot,facing))
 	actor.pose(hip,feet,facing,delta,swing,0)
-	signal_mark.global_position = hip+Vector3.UP*0.94
+	signal_mark.global_position = hip+Vector3.UP*0.89

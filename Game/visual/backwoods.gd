@@ -72,3 +72,4 @@ static func compose(verge, course) -> void:
 	verge.set_meta("uphill_copse_trees",stands.size())
 	verge.set_meta("uphill_copse_crowns",green.size()+pine.size())
 	verge.set_meta("uphill_copse_rocks",stone.size())
+	preload("res://visual/trail_sparrow.gd").compose(verge,course)

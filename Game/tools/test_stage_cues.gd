@@ -21,6 +21,7 @@ func run():
 	stage.set_physics_process(false)
 	var panel = stage.get_node("HUD/StageCues")
 	panel.set_process(false)
+	panel.captions_enabled = true
 	var stops := [23.5, 39.3, 72.9, 102.0]
 	var expected := ["좁은 길", "숲길", "비바람", "돌계단"]
 	for i in stops.size():
@@ -71,4 +72,25 @@ func run():
 	stage.player.complete = true
 	panel._process(0.016)
 	gate(not panel.visible, "Finish hides text")
+	stage.player.complete = false
+	panel.captions_enabled = false
+	if hazards != null:
+		var view := root.get_camera_3d()
+		hazards.wildlife_phase = 1
+		hazards.wildlife_side = -1
+		hazards.wildlife_origin = view.global_position - view.global_basis.x * 2.0
+		panel._process(0.24)
+		gate(not panel.visible and panel.edge.visible and panel.edge_mode==1 and panel.edge_side==-1, "Muted/readable by default: no wildlife caption, left edge")
+		hazards.wildlife_side = 1
+		hazards.wildlife_origin = view.global_position + view.global_basis.x * 2.0
+		panel._process(0.24)
+		gate(not panel.visible and panel.edge.visible and panel.edge_side==1, "No wildlife caption, right edge")
+		hazards.wildlife_phase = 0
+		hazards.gust_phase = 1
+		hazards.gust_side = 1.0
+		panel._process(0.24)
+		gate(not panel.visible and panel.edge.visible and panel.edge_mode==2 and panel.edge_side==-1, "Wind has distinct incoming edge, no caption")
+		stage.player.looking = true
+		panel._process(0.24)
+		gate(not panel.edge.visible, "Scenic view hides event edge")
 	quit(0 if passed else 1)

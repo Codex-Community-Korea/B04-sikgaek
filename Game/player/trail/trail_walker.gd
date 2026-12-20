@@ -16,6 +16,9 @@ var rejected_aim_uv := Vector2.INF
 var opening_aim_available := true
 var skid := 0.0
 var skid_time := 0.0
+var wildlife_recoil_age := 0.0
+var wildlife_recoil_side := 0.0
+const DEER_RECOIL_SECONDS := 0.54
 var fall_start: Array[Vector3] = []
 var lead_aim := Vector2.ZERO
 var chain := 0
@@ -92,6 +95,8 @@ func _ready():
 
 func reset():
 	super.reset()
+	wildlife_recoil_age = 0.0
+	wildlife_recoil_side = 0.0
 	buffered = -1
 	queued_foot = -1
 	queued_hit = {}
@@ -216,6 +221,7 @@ func contact(hit: Dictionary) -> Dictionary:
 		slide = signf(outward) if absf(outward)>0.02 else signf(downhill)
 	return {"position":center,"normal":normal,"supported":ok,"index":hit.index,"slide":slide,
 		"risk":risk,"downhill":downhill,"wet":s.kind == Course.WET,"yaw":shoe_yaw,
+		"sound_surface":"forest" if s.kind == Course.MOSS else "rock",
 		"face_normal":hit.get("normal",normal),"support_share":support_share,"visual_risk":smoothstep(0.08,0.72,risk)}
 
 func terrain(origin: Vector3, ray: Vector3) -> Dictionary:
@@ -574,12 +580,22 @@ func catch_balance(delta: float):
 		skid = 0.0
 		withdraw(true)
 
+func brush_deer(side: float) -> void:
+	wildlife_recoil_age = DEER_RECOIL_SECONDS
+	wildlife_recoil_side = signf(side)
+
+func deer_recoil() -> float:
+	var age := DEER_RECOIL_SECONDS-wildlife_recoil_age
+	return smoothstep(0.0,0.08,age)*(1.0-smoothstep(0.11,DEER_RECOIL_SECONDS,age)) if wildlife_recoil_age>0.0 else 0.0
+
 func feedback(delta: float):
-	rig.balance_direction = skid
-	rig.brace_pulse = 0.25*sin(PI*smoothstep(0.0,0.32,skid_time)) if skid!=0 else 0.0
+	wildlife_recoil_age = maxf(0.0,wildlife_recoil_age-delta)
+	var brush := deer_recoil()
+	rig.balance_direction = skid if skid!=0.0 else wildlife_recoil_side*brush
+	rig.brace_pulse = 0.25*sin(PI*smoothstep(0.0,0.32,skid_time)) if skid!=0 else 0.35*brush
 	var danger := maxf(fatigue,absf(sway))
 	rig.strain = lerpf(rig.strain, (0.32+danger*0.68) if holding or stumble else 0.0,1-exp(-10*delta))
-	rig.sway = sway + sin(held_time*26)*danger*danger*0.055 + wind_pressure*0.16
+	rig.sway = sway + sin(held_time*26)*danger*danger*0.055 + wind_pressure*0.16 + wildlife_recoil_side*brush*0.53
 	for j in leg_materials.size():
 		var support := (j < 3 and moving == 1) or (j >= 3 and moving == 0)
 		var heat := smoothstep(0.19,0.91,danger) if support and (holding or stumble) else 0.0

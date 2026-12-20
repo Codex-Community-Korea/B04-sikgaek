@@ -1,0 +1,4 @@
+# Scanned moss · Poly Haven
+- [Mossy Rock](https://polyhaven.com/a/mossy_rock), Rob Tuytel: original 1K diffuse, OpenGL normal and roughness maps. Official file records: https://api.polyhaven.com/files/mossy_rock
+- [Rock Moss Set 01](https://polyhaven.com/a/rock_moss_set_01), Kless Gyzen: original 1K glTF, mesh buffer and companion texture maps. Official file records: https://api.polyhaven.com/files/rock_moss_set_01
+- [Poly Haven CC0 asset license](https://polyhaven.com/license). Downloaded originals on event day and verified byte counts plus official API MD5 values. Scanned mesh subset used beside the playable rope; no new collision. No earlier practice project files reused.

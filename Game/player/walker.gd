@@ -3,6 +3,7 @@ extends Node3D
 signal foot_landed(foot: int, position: Vector3, normal: Vector3, supported: bool)
 
 const STANDING_HEIGHT := 0.967
+const StepSounds = preload("res://player/step_sound.gd")
 
 enum Phase { READY, LOAD, SWING, TRANSFER }
 @export_flags_3d_physics var ground_mask := 1
@@ -36,6 +37,8 @@ var need_target := true
 var floor_height := 0.0
 var start_floor := 0.0
 var impact_count := 0
+var forest_impacts: Array[AudioStreamPlayer3D] = []
+var last_landing_audio := ""
 var pending := 0
 var precise := false
 var locked: Dictionary = {}
@@ -49,7 +52,22 @@ var initialized := false
 func _ready():
 	spawn = global_transform
 	facing = spawn.basis.orthonormalized()
-	impact.stream = preload("res://player/step_sound.gd").make_sound()
+	impact.stream = StepSounds.make_sound()
+	StepSounds.prepare_forest_bank()
+	for i in 2:
+		var voice := AudioStreamPlayer3D.new()
+		voice.name = "ForestContact"+str(i)
+		add_child(voice)
+		forest_impacts.append(voice)
+
+func _exit_tree():
+	if is_instance_valid(impact):
+		impact.stop()
+		impact.stream = null
+	for voice in forest_impacts:
+		if is_instance_valid(voice):
+			voice.stop()
+			voice.stream = null
 
 func reset():
 	initialized = false
@@ -64,6 +82,9 @@ func reset():
 	preview = {}
 	locked = {}
 	impact.stop()
+	last_landing_audio = ""
+	for voice in forest_impacts:
+		voice.stop()
 	rig.reset_pose()
 
 func sample_ground(point: Vector3) -> Dictionary:
@@ -226,6 +247,20 @@ func _begin(state: Phase):
 func _absorption(t: float) -> float:
 	return smoothstep(0.0,0.32,t) * (1.0-smoothstep(0.32,1.0,t))
 
+func play_landing_contact():
+	impact.global_position = locked.position
+	var is_forest: bool = locked.get("sound_surface","")=="forest"
+	var stream: AudioStreamWAV = StepSounds.forest_step(impact_count) if is_forest else null
+	last_landing_audio = stream.resource_path if stream else "procedural_rock"
+	var player_audio: AudioStreamPlayer3D = impact
+	if stream:
+		player_audio = forest_impacts[posmod(impact_count,forest_impacts.size())]
+		player_audio.stream = stream
+		player_audio.global_position = locked.position
+		player_audio.volume_db = StepSounds.forest_volume_db(impact_count)
+	if DisplayServer.get_name()!="headless":
+		player_audio.play()
+
 func _advance(delta: float):
 	elapsed += delta
 	match phase:
@@ -256,9 +291,7 @@ func _advance(delta: float):
 				next = 1-moving
 				rig.landed()
 				_begin(Phase.TRANSFER)
-				impact.global_position = locked.position
-				if DisplayServer.get_name() != "headless":
-					impact.play()
+				play_landing_contact()
 				impact_count += 1
 				foot_landed.emit(moving, locked.position, locked.normal, locked.supported)
 		Phase.TRANSFER:

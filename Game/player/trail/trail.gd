@@ -16,7 +16,8 @@ var hud_distance_m := 0.0
 var hud_is_tour := false
 var stage_hazards = preload("res://player/trail/stage_hazards.gd").new()
 var cinematic := Camera3D.new()
-var rear_monitor = preload("res://player/trail/rear_monitor.gd").new()
+const RearMonitor = preload("res://player/trail/rear_monitor.gd")
+var rear_monitor = RearMonitor.new()
 const VIEW_SETTINGS := "user://view_preferences.cfg"
 var automatic_rear := true
 var camera_blend := 0.0
@@ -179,7 +180,9 @@ func draw_cursor():
 	var at := cam.unproject_position(player.cursor_world)
 	var valid: bool = player.preview_legal()
 	if not valid:
-		if player.preview_too_far():
+		if preload("res://visual/stair_contact_cue.gd").render(cursor,cam,path,player.preview,at):
+			pass
+		elif player.preview_too_far():
 			for side in [-1.0,1.0]:
 				var bracket := at+Vector2(side*6.0,0.0)
 				cursor.draw_line(bracket+Vector2(0,-3),bracket+Vector2(0,3),Color(0.86,0.87,0.85,0.66),1.4,true)
@@ -205,7 +208,19 @@ func draw_cursor():
 func _process(delta):
 	cursor.queue_redraw()
 	var monitoring: bool = automatic_rear and player.initialized and not rear_selected and not player.looking and not tour.active and not player.complete and (not player.stumble or camera_blend>0.0)
-	rear_monitor.tick(delta,monitoring,$Rear,courtesy.nearby(),rain.emitting,player.camera_roll<=0.02,camera_blend,cinematic)
+	var want_rear := smoothstep(0.0,1.0,camera_blend)>=RearMonitor.MAIN_HANDOFF_AT
+	var pending_cut := monitoring and want_rear!=cinematic.current
+	rear_monitor.tick(delta,monitoring,$Rear,courtesy.nearby(),rain.emitting,player.camera_roll<=0.02,camera_blend,cinematic,pending_cut)
+	if pending_cut and rear_monitor.cover_painted:
+		# The previous frame is already fully opaque. Retain the identical
+		# portrait buffer through the frame in which the underlying view changes.
+		rear_monitor.hold_cover_through_cut()
+		if want_rear:
+			cinematic.make_current()
+		else:
+			gameplay_camera().make_current()
+	elif not monitoring and not rear_selected and cinematic.current and not tour.active:
+		gameplay_camera().make_current()
 
 func _input(event):
 	if intro>0 and (event is InputEventKey or event is InputEventMouseButton):
@@ -318,7 +333,7 @@ func update_cinematic(delta: float) -> void:
 	camera_blend = move_toward(camera_blend,1.0 if active else 0.0,delta/((0.27 if active else 0.36) if rear_selected else (0.57 if active else 0.55)))
 	if camera_blend <= 0.0:
 		skid_roll = 0.0
-		if cinematic.current:
+		if cinematic.current and rear_selected:
 			base.make_current()
 		return
 	var t := smoothstep(0.0,1.0,camera_blend)
@@ -349,18 +364,19 @@ func update_cinematic(delta: float) -> void:
 			var reach: float = focus.distance_to(obstruction.point)
 			if reach < offset.length():
 				wanted=focus+offset.normalized()*maxf(0.28,reach-0.13)
-		var rear := Transform3D(Basis(),wanted).looking_at(focus,Vector3.UP)
-		if wanted.distance_to(focus) < 0.68:
-			# A blocked camera keeps the presentation roll without crossing the rock.
-			rear = base.global_transform
-		theatre = base.global_transform.interpolate_with(rear,t)
-		theatre.origin += player.facing.x * sin(PI*t)*0.13 if wanted.distance_to(focus)>=0.68 else Vector3.ZERO
-		fov = lerpf(base.fov,63.0,t)
+		# Never dolly the active viewport through the avatar. As the rear image
+		# expands, the uncovered background remains a true first-person view.
+		theatre = Transform3D(Basis(),wanted).looking_at(focus,Vector3.UP)
+		if wanted.distance_to(focus)<0.68:
+			theatre = $Rear.global_transform
+		fov = 63.0
 	theatre.basis = theatre.basis * Basis(Vector3.BACK,skid_roll)
 	cinematic.global_transform = theatre
 	cinematic.fov = fov
-	cinematic.cull_mask = $Rear.cull_mask if rear_selected or t>0.59 else player.eyes.cull_mask
-	if not cinematic.current:
+	cinematic.near = 0.12
+	cinematic.cull_mask = $Rear.cull_mask & ~RearMonitor.SOLE_LAYER
+	# Automatic swaps are owned by the observer compositor after render ack.
+	if rear_selected and not cinematic.current:
 		cinematic.make_current()
 
 func position_rear():
@@ -432,8 +448,6 @@ func _physics_process(delta):
 		action = "젖은 발 · 균형 회복 중"
 	var run_time := maxf(0,time-started) if started>=0 else 0.0
 	$HUD/Hint.text = "하산   %02d:%02d   ·   %s" % [int(run_time/60),int(run_time)%60,action]
-	if courtesy.nearby():
-		$HUD/Hint.text += "\n뒤에서 등산객이 기다립니다"
 	$HUD/Hint.modulate.a = 1.0-fade
 	if player.steps<2 or opening_feedback>0.0:
 		var coach := opening_tip()

@@ -17,6 +17,12 @@ var entry_seen: Array[bool] = [false, false, false, false]
 var hint_time := 0.0
 var entry_tip := ""
 var last_distance := 0.0
+var captions_enabled := "--caption-hazards" in OS.get_cmdline_user_args()
+var edge: ColorRect
+var edge_material := ShaderMaterial.new()
+var edge_mode := 0
+var edge_side := 0
+var edge_opacity := 0.0
 
 func _ready():
 	scene_root = get_parent().get_parent()
@@ -40,6 +46,7 @@ func _ready():
 	label.add_theme_font_override("font", font)
 	label.add_theme_font_size_override("font_size", 15)
 	add_child(label)
+	setup_edge()
 	hide()
 
 # Reuse the same briefing when explicit developer checkpoints skip an entry.
@@ -51,7 +58,8 @@ func preview_stage(index: int):
 	hint_time = 3.2
 func _process(delta: float):
 	var player = scene_root.get_node("Player")
-	if not player.initialized or scene_root.intro > 0.0 or scene_root.tour.active or player.complete:
+	if not player.initialized or scene_root.intro > 0.0 or scene_root.tour.active or player.complete or player.looking or player.stumble:
+		render_edge(0,0,0,0,delta,true)
 		hide()
 		return
 	var d: float = scene_root.distance_m
@@ -70,6 +78,10 @@ func _process(delta: float):
 	hint_time = maxf(0.0, hint_time - delta)
 	var text := entry_tip if hint_time > 0.0 else ""
 	var tint := Color("edf0df")
+	var cue_side := 0
+	var effect := 0
+	var incoming_side := 0
+	var contact := 0.0
 	var events = scene_root.get("stage_hazards")
 	if events != null and is_instance_valid(events):
 		var gust_phase = events.get("gust_phase")
@@ -77,23 +89,76 @@ func _process(delta: float):
 		if gust_phase == 1:
 			text = "옆바람이 불어옵니다"
 			tint = COOL
+			effect = 2
+			incoming_side = -int(events.get("gust_side"))
 		elif gust_phase == 2:
 			var side = events.get("gust_side")
 			text = "왼쪽으로 밀려요 · 오른쪽으로 버티기" if side == -1 else "오른쪽으로 밀려요 · 왼쪽으로 버티기"
 			tint = COOL
-		elif wildlife_phase == 1:
-			text = "덤불에서 고라니가 나와요"
+			effect = 2
+			incoming_side = -int(side)
+			contact = absf(float(events.get("pressure")))
+		elif wildlife_phase in [1,2]:
+			var entry = events.get("wildlife_side")
+			if entry == -1 or entry == 1:
+				cue_side = int(entry)
+				var source = events.get("wildlife_origin")
+				var camera := get_viewport().get_camera_3d()
+				if source is Vector3 and source.is_finite() and camera != null:
+					var lateral := camera.global_basis.x.dot(source - camera.global_position)
+					if absf(lateral)>0.20:
+						cue_side = int(signf(lateral))
+				text = "‹  왼쪽 덤불 · 잠깐 멈추기" if cue_side < 0 else "오른쪽 덤불 · 잠깐 멈추기  ›"
+			else:
+				text = "덤불에서 고라니가 나와요"
 			tint = WARM
-		elif wildlife_phase == 2:
-			text = "고라니가 건너는 중 · 잠깐 멈추기"
-			tint = WARM
-	if player.looking or player.stumble or text.is_empty():
+			effect = 1
+			incoming_side = cue_side
+			if wildlife_phase==2:
+				text = "고라니가 건너는 중 · 잠깐 멈추기"
+				cue_side = 0
+				var animal = events.get("wildlife_point")
+				if animal is Vector3 and animal.is_finite():
+					var path_mid := Course.center(-animal.z)
+					contact = 1.0-smoothstep(0.25,1.30,absf(animal.x-path_mid))
+	render_edge(effect,incoming_side,0.88 if effect==1 else 0.77,contact,delta,player.camera_roll<=0.02)
+	if not captions_enabled or text.is_empty():
 		hide()
 		return
 	if label.text != text:
 		label.text = text
 		label.add_theme_color_override("font_color", tint)
 		reset_size()
-	# Top center, beneath clock and progress; never covers the boots or PiP.
-	position = Vector2(floorf((get_viewport_rect().size.x - size.x) * 0.5), 105.0)
+	# Bias the calm warning to its entry side, above the player and monitor.
+	# Keep the same caption while waiting rather than repeatedly flashing.
+	var available_width := get_viewport_rect().size.x
+	var horizontal := 0.38 if cue_side < 0 else (0.62 if cue_side > 0 else 0.5)
+	var x := clampf(floorf(available_width * horizontal - size.x * 0.5), 12.0, maxf(12.0,available_width-size.x-12.0))
+	position = Vector2(x, 105.0)
 	show()
+
+func setup_edge():
+	edge = ColorRect.new()
+	edge.name = "DirectionalTrailNotice"
+	edge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	edge.material = edge_material
+	edge_material.shader = preload("res://player/trail/stage_edge.gdshader")
+	edge.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	edge.hide()
+	get_parent().add_child.call_deferred(edge)
+
+func render_edge(mode: int, side: int, target: float, contact: float, delta: float, static_view: bool):
+	edge_mode = mode
+	edge_side = side
+	if mode==0:
+		edge_opacity = 0.0
+	else:
+		edge_opacity = target if static_view else move_toward(edge_opacity,target,delta*5.0)
+	if not is_instance_valid(edge):
+		return
+	edge.visible = mode!=0 and side!=0 and edge_opacity>0.01
+	edge_material.set_shader_parameter("mode",mode)
+	edge_material.set_shader_parameter("side",float(side))
+	edge_material.set_shader_parameter("opacity",edge_opacity)
+	edge_material.set_shader_parameter("contact",contact)
+	edge_material.set_shader_parameter("drift",0.0 if static_view else contact)

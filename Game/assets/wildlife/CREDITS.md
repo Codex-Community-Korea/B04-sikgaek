@@ -1,0 +1,4 @@
+# Water deer
+- Source model: Microsoft Rocketbox, `Deer_Roe_Tabby_01` (Microsoft, 2020, MIT). Original: https://github.com/microsoft/Microsoft-Rocketbox/tree/master/Assets/Animals/Deer_Roe_Tabby_01
+- Team adaptation: `feature/ui-assets` at `dea3dc792d1be69e98d3bf70474e484802ca750e`, with source and adaptation notes in team commit `3f3119f` (`Game/ui/README.md`). Team altered the mesh, materials/texture, skin/rig and in-place animation. The supplied GLB metadata is `HASAN / Johnson`.
+- This project carries the team model, texture and original Microsoft copyright/MIT notice. The visual child follows the existing game actor. Its in-place clips are selected from the live crossing state; no team preview auto-travel, copied player code or new collisions.

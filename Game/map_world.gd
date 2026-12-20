@@ -10,12 +10,14 @@ var light: DirectionalLight3D
 var sky: Environment
 var ridge_material: ShaderMaterial
 var deer = Node3D.new()
+var water_deer_visual = preload("res://visual/water_deer_visual.gd").new()
 var rain = CPUParticles3D.new()
 var crossing = -1
 var elapsed = 0.0
 
 func build_map():
 	path.build(self)
+	preload("res://visual/scanned_moss.gd").bind_tread_material(path)
 	var earth = MeshInstance3D.new()
 	var base = SurfaceTool.new()
 	base.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -39,24 +41,26 @@ func build_map():
 	add_child(earth)
 
 	light = DirectionalLight3D.new()
-	light.rotation_degrees = Vector3(-29,-56,0)
-	light.light_color = Color("ffedda")
-	light.light_energy = 0.98
+	light.rotation_degrees = Vector3(-23.0,128.0,0.0)
+	light.light_color = Color("ffdbac")
+	light.light_energy = 1.12
 	light.shadow_enabled = true
-	light.directional_shadow_max_distance = 28.0
+	light.directional_shadow_max_distance = 35.0
+	light.directional_shadow_blend_splits = true
 	add_child(light)
 	sky = Environment.new()
 	sky.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	sky.ambient_light_color = Color("c3ced7")
-	sky.ambient_light_energy = 0.40
+	sky.ambient_light_color = Color("b5c9dc")
+	sky.ambient_light_energy = 0.37
 	sky.background_mode = Environment.BG_SKY
 	sky.sky = Sky.new()
 	ridge_material = ShaderMaterial.new()
 	ridge_material.shader = preload("res://visual/ridge_layers.gdshader")
 	sky.sky.sky_material = ridge_material
+	ridge_material.set_shader_parameter("sun_dir",light.global_basis.z.normalized())
 	sky.fog_sky_affect = 0.0
 	sky.fog_enabled = true
-	sky.fog_density = 0.010
+	sky.fog_density = 0.0065
 	build_scenery()
 
 func part(parent, shape: PrimitiveMesh, pos: Vector3, tint: String):
@@ -103,18 +107,24 @@ func build_scenery():
 	preload("res://visual/opening_trail.gd").compose(verge,path)
 	preload("res://visual/understory_patches.gd").compose(verge)
 	preload("res://visual/finish_outlook.gd").compose(verge,path)
+	preload("res://visual/scanned_moss.gd").place_scan_subset(verge,path)
+	var signatures := preload("res://visual/stage_signatures.gd").new()
+	signatures.name = "StageSignatures"
+	add_child(signatures)
+	signatures.attach(self,verge)
 	add_child(deer)
 	deer.name = "DeerPlaceholder"
 	deer.hide()
-	block(deer,Vector3(0,0.56,0),Vector3(0.78,0.34,0.29),"ae673b")
-	block(deer,Vector3(0.34,0.8,0),Vector3(0.2,0.39,0.21),"bf7743").rotation.z = -0.35
-	block(deer,Vector3(0.49,0.97,0),Vector3(0.34,0.18,0.2),"cf9058")
-	block(deer,Vector3(-0.4,0.67,0),Vector3(0.13,0.15,0.17),"fff2dc")
-	for side in [-1,1]:
-		block(deer,Vector3(0.38,1.12,0.09*side),Vector3(0.08,0.2,0.06),"724027").rotation.x = side*0.45
-		block(deer,Vector3(0.52,1,0.1*side),Vector3.ONE*0.045,"211811")
-		for end in [-1,1]:
-			block(deer,Vector3(0.27*end,0.26,0.09*side),Vector3(0.075,0.53,0.075),"673a28")
+	if not water_deer_visual.attach(deer):
+		block(deer,Vector3(0,0.56,0),Vector3(0.78,0.34,0.29),"ae673b")
+		block(deer,Vector3(0.34,0.8,0),Vector3(0.2,0.39,0.21),"bf7743").rotation.z = -0.35
+		block(deer,Vector3(0.49,0.97,0),Vector3(0.34,0.18,0.2),"cf9058")
+		block(deer,Vector3(-0.4,0.67,0),Vector3(0.13,0.15,0.17),"fff2dc")
+		for side in [-1,1]:
+			block(deer,Vector3(0.38,1.12,0.09*side),Vector3(0.08,0.2,0.06),"724027").rotation.x = side*0.45
+			block(deer,Vector3(0.52,1,0.1*side),Vector3.ONE*0.045,"211811")
+			for end in [-1,1]:
+				block(deer,Vector3(0.27*end,0.26,0.09*side),Vector3(0.075,0.53,0.075),"673a28")
 	var goal = Course.slope(Vector2(Course.center(Course.FINISH),Course.FINISH+0.85))
 	block(self,goal+Vector3.DOWN*0.12,Vector3(3.6,0.3,1.65),"c8b99a")
 	for side in [-1,1]:
@@ -154,21 +164,24 @@ func update_events(delta, previous, focus):
 		elapsed += delta
 		var d = Course.CROSSINGS[crossing]
 		var side = 1 if crossing%2 == 0 else -1
-		var t = clampf((elapsed-0.55)/1.3,0,1)
+		var t = clampf((elapsed-Course.DEER_WARNING)/Course.DEER_TRAVERSE,0,1)
 		deer.rotation.y = 0 if side == 1 else PI
 		deer.position = Course.slope(Vector2(Course.center(d)+side*lerpf(-2.4,2.4,t),d))
 		deer.position.y += 0.24*abs(sin(t*TAU))
-		if elapsed > 1.85 or abs(distance_m-d)>4:
+		if elapsed >= Course.DEER_WARNING+Course.DEER_TRAVERSE or abs(distance_m-d)>4:
 			crossing = -1
 	deer.visible = crossing >= 0
+	water_deer_visual.animate(elapsed-Course.DEER_WARNING+0.55,deer.visible)
 	var storm = distance_m >= Course.STORM
 	var blend = smoothstep(Course.STORM-3,Course.STORM+2,distance_m)
-	sky.background_color = Color("778991").lerp(Color("485965"),blend)
+	sky.background_color = Color("657e84").lerp(Color("526675"),blend)
 	sky.fog_light_color = sky.background_color
-	sky.fog_density = 0.010+blend*0.067
+	sky.fog_density = lerpf(0.0065,0.042,blend)
 	ridge_material.set_shader_parameter("storm",blend)
-	light.light_energy = 0.98-blend*0.55
-	sky.ambient_light_energy = 0.40-blend*0.22
+	light.light_energy = lerpf(1.12,0.49,blend)
+	light.light_color = Color("ffdbac").lerp(Color("bac9db"),blend)
+	sky.ambient_light_energy = lerpf(0.37,0.32,blend)
+	sky.ambient_light_color = Color("b5c9dc").lerp(Color("d1dbdd"),blend)
 	rain.emitting = storm
 	rain.visible = storm
 	rain.position = focus+Vector3(-1.5,4,-2)

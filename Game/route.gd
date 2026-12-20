@@ -17,7 +17,10 @@ const NARROW_END := 25.78
 const STAIRS := 101.9
 const STAIRS_END := 116.50
 const FINISH = COUNT * SPACING
-const CROSSINGS = [84 * SPACING, 104 * SPACING, 123 * SPACING]
+# Forest encounters share the same real map positions and reversible timing.
+const CROSSINGS = [84 * SPACING, 97 * SPACING, 110 * SPACING, 123 * SPACING]
+const DEER_WARNING := 1.30
+const DEER_TRAVERSE := 1.30
 
 static func section(d: float) -> int:
 	return 0 if d < FOREST else (1 if d < STORM else 2)
@@ -193,6 +196,17 @@ static func walking_profile(d: float) -> int:
 		return 2
 	return 0
 
+static func stair_tread_half_depth(d: float) -> float:
+	# Keep the width/rise/stance centers fixed. Larger landings break shorter
+	# runs of progressively shallower front/back treads, giving a recovery beat.
+	var u := clampf((d-STAIRS)/(STAIRS_END-STAIRS),0.0,1.0)
+	var row := roundi(d/SPACING)-ceili(STAIRS/SPACING)
+	var phase := posmod(row,6)
+	if phase==5:
+		return lerpf(0.235,0.206,u)
+	const VARIANTS := [0.012,-0.003,0.008,-0.009,0.002]
+	return clampf(lerpf(0.226,0.154,u)+VARIANTS[phase],0.149,0.238)
+
 func shape_narrow_route() -> void:
 	# Alter only these two passages after the authored course is generated. That
 	# keeps all other stone geometry, IDs, weather and reachable bays intact.
@@ -215,7 +229,7 @@ func shape_narrow_route() -> void:
 		s.kind=STABLE
 		s.point.x=lerpf(s.point.x,center(s.point.y),0.75 if profile==2 else 0.52)
 		var width := 0.325 if profile==2 else 0.276
-		var run := 0.251 if profile==2 else 0.238
+		var run := stair_tread_half_depth(s.point.y) if profile==2 else 0.238
 		var chamfer := 0.046 if profile==2 else 0.074
 		var xx := cos(s.point.y*8.26)*0.012
 		# One distinct slab per downhill row, with flat tops and visible risers.

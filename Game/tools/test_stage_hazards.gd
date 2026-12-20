@@ -55,15 +55,38 @@ func wildlife(scene):
 	check(ready>0.0,"safe approach lets deer start crossing")
 	var crossing_o: float = Course.center(d)
 	var t := clampf((p.x-crossing_o+2.4)/4.8,0.02,0.98)
-	scene.elapsed = 0.55+1.30*t
+	scene.elapsed = Course.DEER_WARNING+Course.DEER_TRAVERSE*t
 	scene.update_events(0.0,scene.distance_m,player.pelvis)
 	event.tick(0.0,scene.distance_m,scene)
 	check(event.wildlife_phase==2 and event.blocks_foot(point.position) and not player.can_step(foot,point),"visible crossing transiently rejects only actual occupied footprint")
 	check(not event.blocks_foot(point.position+Vector3(0.65,0.0,0.0)) and not player.stumble and player.steps==0,"adjacent alignment left alone, standing player not hurt")
-	scene.elapsed = 1.87
+	scene.elapsed = Course.DEER_WARNING+Course.DEER_TRAVERSE+0.02
 	scene.update_events(0.0,scene.distance_m,player.pelvis)
 	event.tick(0.0,scene.distance_m,scene)
 	check(event.wildlife_phase==0 and player.can_step(foot,point),"same landing reopens when animal moves on")
+	check(event.wildlife_contacts==0,"safe warning, standing outside sweep and clear cause no physical contact")
+	check(Course.CROSSINGS.size()==4 and Course.DEER_WARNING>=1.25,"four spaced encounters with readable warning")
+	for here in Course.CROSSINGS:
+		for bay in scene.courtesy.bays:
+			check(absf(here-bay.meters)>2.0,"crossing %.2fm kept apart from courtesy bay %.2fm"%[here,bay.meters])
+	# Wait on genuinely supported route stones as the same actor sweeps the lane.
+	plant_fixture(scene,slot+1)
+	scene.crossing = 0
+	scene.distance_m = d
+	scene.elapsed = Course.DEER_WARNING
+	scene.update_events(0.0,d,player.pelvis)
+	event.tick(0.0,d,scene)
+	var before: Array = player.feet.duplicate()
+	for i in 79:
+		scene.update_events(1.0/60.0,d,player.pelvis)
+		event.tick(1.0/60.0,d,scene)
+	check(event.wildlife_contacts==1 and player.wildlife_recoil_age>0.0,"standing inside the live deer sweep produces one recoil")
+	check(player.feet==before and not player.stumble and player.skid==0.0,"deer cannot move supported feet or force a fall")
+	for i in 36:
+		player.feedback(1.0/60.0)
+	check(is_zero_approx(player.wildlife_recoil_age),"brace automatically settles without input")
+	event.clear()
+	check(event.wildlife_contacts==0 and event.prior_deer==Vector3.INF,"reset removes old sweep and contact counter")
 
 func gust_sample(scene, oppose: bool) -> float:
 	plant_fixture(scene,139)
