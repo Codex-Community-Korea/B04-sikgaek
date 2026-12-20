@@ -44,7 +44,6 @@ func attach(actor: Node3D) -> void:
 		var rim := ShaderMaterial.new()
 		rim.shader=RIM
 		rim.set_shader_parameter("width_m",0.015 if species==1 else 0.004)
-		rim.set_shader_parameter("rim_color",Color(0.99,0.76,0.48) if species==1 else Color(0.83,0.91,0.51))
 		rim.set_shader_parameter("rim_opacity",0.0)
 		for mesh in body.find_children("*","MeshInstance3D",true,false):
 			mesh.material_overlay=rim
@@ -73,4 +72,4 @@ func update(species: int, phase: int, progress: float) -> void:
 	var player: AnimationPlayer=players[species]
 	if player.current_animation!=clip or not player.is_playing():
 		player.play(clip,0.085)
-	rims[species].set_shader_parameter("rim_opacity",[0.20,0.67,0.85][phase])
+	rims[species].set_shader_parameter("rim_opacity",[0.0,0.67,0.85][phase])

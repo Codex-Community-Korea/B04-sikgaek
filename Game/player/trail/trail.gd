@@ -487,7 +487,6 @@ func crossing_blocks_foot(position: Vector3, stone: int = -1) -> bool:
 
 func _physics_process(delta):
 	if tour.active:
-		stage_hazards.sign_animal.hide()
 		tour.tick(delta)
 		if tour.time_left<=0:
 			toggle_tour()
@@ -932,6 +931,8 @@ func verify_rear_roll() -> int:
 				update_cinematic(1.0/60.0)
 			rolls.append(horizon_roll(get_viewport().get_camera_3d()))
 		var valid: bool = cinematic.current and gameplay_camera()==$Rear and -direction*rolls[0]>0.7 and -direction*(rolls[2]-rolls[0])>5.0
+		if not automatic_rear or player.camera_roll<=0.02:
+			valid = $Rear.current and rolls.all(func(value): return absf(value)<0.01)
 		player.skid = 0.0
 		player.sway = 0.0
 		for tick in 24:

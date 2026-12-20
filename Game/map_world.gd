@@ -184,7 +184,9 @@ func wildlife_entry(station: int) -> Vector3:
 func boar_lane(progress: float, stone: Vector3) -> Vector2:
 	var lead := smoothstep(0.0,0.42,progress)
 	var peel := smoothstep(0.68,1.0,progress)
-	return Vector2(stone.x+1.37*(1.0-lead)+1.42*peel,-stone.z+lerpf(1.45,0.03,progress))
+	# Reach the centre while the lane is occupied, before peeling off.
+	var approach := 1.0-(1.0-progress)*(1.0-progress)
+	return Vector2(stone.x+1.37*(1.0-lead)+1.42*peel,-stone.z+lerpf(1.45,0.03,approach))
 
 func show_boar(progress: float):
 	var center := animal_stone(Course.BOAR_CENTER_STONE)
@@ -206,10 +208,12 @@ func show_snake(progress: float):
 		wildlife_occupied_stone = Course.SNAKE_EDGE_STONE
 
 func update_events(delta, previous, focus):
+	var just_armed := false
 	for i in Course.CROSSINGS.size():
 		var trigger = Course.CROSSINGS[i]-3.2
 		if previous < trigger and distance_m >= trigger and wildlife_variants.available(Course.wildlife_kind(i)):
 			crossing = i
+			just_armed = true
 			elapsed = 0.0
 	var warning := Course.DEER_WARNING
 	var progress := 0.0
@@ -217,7 +221,9 @@ func update_events(delta, previous, focus):
 	wildlife_occupied_stone = -1
 	wildlife_anchor = Vector3.INF
 	if crossing >= 0:
-		elapsed += delta
+		# Distance only arms an encounter. Do not advance on the trigger frame.
+		if not just_armed:
+			elapsed += delta
 		var d: float = Course.CROSSINGS[crossing]
 		warning = Course.wildlife_warning(crossing)
 		var traversal := Course.wildlife_traverse(crossing)
@@ -238,7 +244,7 @@ func update_events(delta, previous, focus):
 	deer.visible = crossing >= 0
 	for node: Node3D in deer_nodes:
 		node.visible = species==Course.DEER
-	var phase := 0 if elapsed<=0.025 else (1 if elapsed<warning else 2)
+	var phase := 0 if elapsed<=0.0 else (1 if elapsed<warning else 2)
 	var anim_time := 0.0 if phase==0 else 0.06+0.49*clampf(elapsed/warning,0.0,1.0)+1.30*progress
 	water_deer_visual.animate(anim_time,species==Course.DEER)
 	wildlife_variants.update(species,phase,progress)

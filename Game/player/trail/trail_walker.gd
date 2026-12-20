@@ -264,13 +264,28 @@ func terrain(origin: Vector3, ray: Vector3) -> Dictionary:
 	return {"position":point,"normal":normal,"supported":false}
 
 func can_step(i: int, hit: Dictionary) -> bool:
+	return _reachable(i,hit) and not _animal_blocks(hit)
+
+func _animal_blocks(hit: Dictionary) -> bool:
+	return get_parent().has_method("crossing_blocks_foot") and get_parent().crossing_blocks_foot(hit.position,hit.get("index",-1))
+
+# Keep preview queries pure. Only an intentional release on an otherwise
+# reachable, occupied target should interrupt the next step.
+func _accept_release(foot: int, hit: Dictionary) -> bool:
+	if not _reachable(foot,hit):
+		return false
+	if not _animal_blocks(hit):
+		return true
+	var source: int = get_parent().stage_hazards.wildlife_side
+	brush_deer(-float(source))
+	return false
+
+func _reachable(i: int, hit: Dictionary) -> bool:
 	if complete or looking or deer_foot_check() or wind_falter_time>0.005 or hit.is_empty() or not hit.supported or i not in [0,1] or not contacts[1-i].supported:
 		return false
 	var support := feet[1-i]
 	var offset: Vector3 = facing.inverse() * (hit.position-support)
 	if offset.length()>MAX_SPAN or hit.position.distance_to(contacts[i].position)<0.115:
-		return false
-	if get_parent().has_method("crossing_blocks_foot") and get_parent().crossing_blocks_foot(hit.position,hit.get("index",-1)):
 		return false
 	var width := offset.x*(i*2-1)
 	# A shuffle, a small cross-step or a step back can save a bad approach.
@@ -377,7 +392,10 @@ func _unhandled_input(event):
 				var foot := 0 if key == KEY_Q else 1
 				if phase != Phase.READY:
 					if phase==Phase.TRANSFER or (foot==1-moving and swing_seconds-elapsed<=0.11):
-						if not event.pressed and buffered==foot and phase==Phase.TRANSFER and can_step(foot,preview):
+						if not event.pressed and buffered==foot and phase==Phase.TRANSFER:
+							if not _accept_release(foot,preview):
+								buffered = -1
+								return
 							queued_hit = preview.duplicate()
 							queued_foot = foot
 						buffered = foot if event.pressed else -1
@@ -388,11 +406,11 @@ func _unhandled_input(event):
 				elif not event.pressed and holding and foot==moving:
 					if absf(sway)>=SAFE_RELEASE:
 						withdraw(true)
-					elif not can_step(moving,preview):
+					elif _accept_release(moving,preview):
+						commit_foot(preview)
+					elif holding:
 						rejected_aim_uv = gameplay_camera().unproject_position(cursor_world)/get_viewport().get_visible_rect().size
 						withdraw(false)
-					else:
-						commit_foot(preview)
 				return
 	if (skid!=0 or not queued_hit.is_empty()) and not event is InputEventKey:
 		return
@@ -668,6 +686,7 @@ func deer_foot_check() -> bool:
 func brush_deer(side: float) -> void:
 	wildlife_recoil_age = DEER_RECOIL_SECONDS
 	wildlife_recoil_side = signf(side)
+	chain = 0
 	buffered = -1
 	queued_foot = -1
 	queued_hit = {}
@@ -792,7 +811,7 @@ func _begin(state: Phase):
 	elif state == Phase.READY:
 		# Transfer already exposed the next target. Keep its exact world hit.
 		need_target = false
-		if not queued_hit.is_empty() and can_step(queued_foot,queued_hit):
+		if not queued_hit.is_empty() and _accept_release(queued_foot,queued_hit):
 			lift_foot(queued_foot)
 			commit_foot(queued_hit)
 		elif buffered>=0 and not complete and contacts[1-buffered].supported:

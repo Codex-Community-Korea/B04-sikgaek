@@ -36,7 +36,6 @@ var wildlife_point := Vector3.INF
 # Stable origin complements moving animal position so a local cue never pans early.
 var wildlife_side := 0
 var wildlife_origin := Vector3.INF
-var sign_animal := Label3D.new()
 var rustle := AudioStreamPlayer3D.new()
 var contact_audio := AudioStreamPlayer3D.new()
 var wildlife_contacts := 0
@@ -78,15 +77,6 @@ func _ready():
 	contact_audio.max_distance = 9.0
 	contact_audio.volume_db = -11.0
 	contact_audio.pitch_scale = 0.66
-	add_child(sign_animal)
-	sign_animal.text = "!"
-	sign_animal.font_size = 61
-	sign_animal.outline_size = 10
-	sign_animal.pixel_size = 0.0048
-	sign_animal.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	sign_animal.modulate = Color("f3dc9c")
-	sign_animal.no_depth_test = false
-	sign_animal.hide()
 
 func _exit_tree():
 	rustle.stop()
@@ -121,16 +111,15 @@ func clear():
 	wildlife_point = Vector3.INF
 	wildlife_origin = Vector3.INF
 	wildlife_side = 0
-	sign_animal.hide()
 
 func crossing_time(delta: float,world) -> float:
-	if world.crossing>=0 and world.elapsed<0.029:
+	if world.crossing>=0 and world.elapsed<=0.0:
 		var to_crossing: float = Course.CROSSINGS[world.crossing]-world.distance_m
 		if to_crossing>Course.DEER_COMMIT_DISTANCE:
 			return 0.0
 		if Course.wildlife_kind(world.crossing)==Course.DEER:
 			var p = world.player
-			var initiated: bool = p.holding or p.phase in [p.Phase.SWING,p.Phase.TRANSFER]
+			var initiated: bool = p.holding or (p.phase==p.Phase.SWING and p.elapsed<=delta*1.5)
 			# Two safely planted boots do not provoke a charge while the deer is alert.
 			if not initiated:
 				return 0.0
@@ -155,7 +144,7 @@ func intersects_sweep(point: Vector3, start: Vector3, end: Vector3, radii: Vecto
 	return Geometry3D.get_closest_point_to_segment(Vector3.ZERO,a,b).length_squared()<=1.0
 
 func check_deer_contact(world, player) -> void:
-	var active := wildlife_phase==2 and wildlife_species!=Course.SNAKE
+	var active := wildlife_phase==2
 	if not active or not player.initialized or player.complete or player.stumble:
 		last_crossing = -1
 		prior_deer = Vector3.INF
@@ -164,6 +153,15 @@ func check_deer_contact(world, player) -> void:
 	prior_deer = wildlife_point
 	last_crossing = world.crossing
 	if contacted_crossing==world.crossing:
+		return
+	# Only the occupied edge rock matters for a snake. Never sweep its
+	# approach across the centre or apply a torso hit to a grounded animal.
+	if wildlife_species==Course.SNAKE:
+		if occupied_stone>=0:
+			for foot in player.contacts:
+				if foot.get("supported",false) and foot.get("index",-1)==occupied_stone:
+					_record_touch(world,player,Vector3.UP*0.07)
+					return
 		return
 	var boar := wildlife_species==Course.BOAR
 	var body_height := Vector3.UP*(0.42 if boar else 0.53)
@@ -175,12 +173,15 @@ func check_deer_contact(world, player) -> void:
 			if intersects_sweep(foot+ankle,start+ankle,wildlife_point+ankle,Vector3(0.22,0.18,0.43) if boar else Vector3(0.42,0.18,0.26)):
 				touched = true
 				break
-	if not touched:
-		return
+	if touched:
+		_record_touch(world,player,body_height)
+
+func _record_touch(world, player, body_height: Vector3) -> void:
 	contacted_crossing = world.crossing
 	wildlife_contacts += 1
 	var tap_side: float = signf((wildlife_point-player.pelvis).dot(player.facing.x))
-	player.brush_deer(-tap_side if tap_side!=0.0 else -float(wildlife_side))
+	if not player.deer_foot_check():
+		player.brush_deer(-tap_side if tap_side!=0.0 else -float(wildlife_side))
 	if not rustle_muted and DisplayServer.get_name()!="headless":
 		contact_audio.global_position = wildlife_point+body_height
 		contact_audio.play()
@@ -204,7 +205,7 @@ func tick(delta: float, previous: float, world):
 		wildlife_point = world.deer.global_position
 		if world.elapsed>=Course.wildlife_warning(world.crossing):
 			wildlife_phase = 2
-		elif world.elapsed>0.025:
+		elif world.elapsed>0.0:
 			wildlife_phase = 1
 		check_deer_contact(world,player)
 	else:
@@ -216,10 +217,6 @@ func tick(delta: float, previous: float, world):
 		rustle.global_position = wildlife_origin+Vector3.UP*0.45
 		if not rustle_muted and DisplayServer.get_name()!="headless":
 			rustle.play()
-	sign_animal.visible = wildlife_phase in [1,2]
-	if sign_animal.visible:
-		sign_animal.global_position = wildlife_point+Vector3.UP*(0.34 if wildlife_species==Course.SNAKE else 1.12)
-
 	# Authored wind pockets take priority. Between them, the storm continues
 	# even while the player deliberately waits, with one pulse at a time.
 	var in_wind := d>=Course.STORM+0.02 and d<Course.STAIRS-0.20
