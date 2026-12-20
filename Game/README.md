@@ -1,16 +1,36 @@
-# RockPath · 돌길 모듈
+# 하산 · 단일 경로 미리보기
 
-2026-12-20 오전 11시 이후 제작한 돌길과 이를 살펴보는 Godot 4.8용 별도 프로젝트다. 기존 게임의 조작, 캐릭터, 배경 코드, 전용 이미지나 음원을 포함하지 않는다. 완성된 출품작은 아니다.
+Godot 4.8에서 project.godot을 열고 F5로 실행한다. Space는 자동 이동과 정지, ↑ ↓는 수동 탐색, End는 도착 지점이다. 수동 이동 시 자동 진행은 해제된다.
 
-## 실행과 활용
+| 키 | 구간 | 내리막 전방 좌표 | 자동 이동 기준 |
+|---|---|---|---|
+| 1 | 큰 돌로 시작해 흔들리는 돌과 계단을 통과 | 0~39.2m | 70초 |
+| 2 | 숲길에서 고라니가 세 번 번갈아 횡단 | 39.2~72.8m | 60초 |
+| 3 | 옆으로 날리는 비, 안개, 젖은 돌과 마지막 계단 | 72.8~117.6m | 80초 |
 
-1. Godot 4.8에서 이 폴더의 project.godot을 열어 리소스 가져오기를 마치고 F5를 누른다.
-2. ↑와 ↓로 경사면을 따라 앞뒤로 이동한다. 넓은 돌계단, 젖은 돌, 크기가 다른 좌우 길을 확인할 수 있다.
-3. 독립적인 새 프로젝트에서 쓰려면 route.gd, roche17 폴더, textures 폴더를 프로젝트 루트의 같은 위치에 둔다. 기존 파일이 있으면 덮어쓰지 말고 병합한다.
-4. 부모 Node3D에서 var path = preload("res://route.gd").new() 로 만든 후 _ready에서 path.build(self)를 한 번 호출한다. 매 프레임 path.update_motion(경과초)를 호출한다. inspect.gd는 독립적인 카메라와 바닥 예시다.
-5. path.start는 양발의 초기 인덱스, path.steps는 오른발부터 시작하는 추천 순서다. path.pick(원점, 정규화한 방향)은 부모 좌표계에서 돌 표면을 조준한다. path.top_at(돌, Vector2(가로, 전방))은 돌 표면 좌표를 반환한다. 빗나가면 각각 빈 Dictionary와 Vector3.INF를 돌려준다.
+직선과 길이가 다른 곡선을 연결했다. 31~39.2m 구간은 최대 약 27도까지 가팔라진 뒤 숲 입구에서 완만해진다. 낙엽은 셰이더로 그린 임시 무늬다.
 
-실제 검증 · Godot 4.8 Compatibility 렌더러에서 독립 미리보기를 실행하여 147개 발판과 추천 41걸음이 로드되는 것을 확인했다. 독립 미리보기에는 플레이어나 성공·실패 판정이 없다. 동일한 경로 모듈의 보폭 테스트는 별도 비제출용 환경에서 진행했다.
+| 구간 | 일반 | 흔들림 | 이끼 | 낙엽 | 젖음 |
+|---|---:|---:|---:|---:|---:|
+| 돌길 | 260 | 36 | 53 | 18 | 0 |
+| 숲길 | 103 | 29 | 87 | 71 | 0 |
+| 비바람 | 96 | 38 | 38 | 19 | 190 |
+
+추천 착지점을 먼저 배치하고 양쪽 길 폭을 각각 바꿔 가며 큰 바위부터 작은 돌 순서로 빈 공간을 채운다. 같은 시드로 재시작할 때마다 동일한 길을 만든다. 길 중앙 좌우 1.1m를 10cm 간격으로 수직 검사한 27,025개 지점 중 95.7%에서 발판이 검출됐다. 장식 자갈은 검사에서 제외했다.
+
+자동 이동은 초당 0.56m로 총 210초다. 실제 조작 시간은 양발 이동을 연결한 뒤 측정한다. 고라니는 횡단 지점 3.2m 전방에서 접근할 때 나타난다. 나무, 고라니, 도착 표지는 inspect.gd에서 기본 도형으로 만든 임시 모델이다. 비와 바람은 시각 효과이며 동물 충돌, 미끄러짐, 플레이어와 승패 판정은 아직 없다.
+
+Codex로 route.gd의 길이와 위험 발판 배치를 조정하고 inspect.gd에 구간 연출과 탐색 조작을 추가했다. Godot 4.8에서 다음 명령으로 발판 1,038개의 중심 높이, 젖은 돌 위치, 3회 횡단, 강우 전환, 도착과 초기화를 검증했다.
+
+`godot --headless --script res://tools/test_map.gd --quit-after 3`
+
+## 돌길 모듈
+
+1. 독립적인 새 프로젝트에서 쓰려면 route.gd, roche17 폴더, textures 폴더를 프로젝트 루트의 같은 위치에 둔다. 기존 파일이 있으면 덮어쓰지 말고 병합한다.
+2. 부모 Node3D에서 var path = preload("res://route.gd").new() 로 만든 후 _ready에서 path.build(self)를 한 번 호출한다. 매 프레임 path.update_motion(경과초)를 호출한다. inspect.gd는 독립적인 카메라와 바닥 예시다.
+3. path.start는 양발의 초기 인덱스, path.steps는 오른발부터 시작하는 추천 순서다. path.pick(원점, 정규화한 방향)은 부모 좌표계에서 돌 표면을 조준한다. path.top_at(돌, Vector2(가로, 전방))은 돌 표면 좌표를 반환한다. 빗나가면 각각 빈 Dictionary와 Vector3.INF를 돌려준다.
+
+초기 22.4m 버전 검증 · Godot 4.8 Compatibility 렌더러에서 독립 미리보기를 실행하여 147개 발판과 추천 41걸음이 로드되는 것을 확인했다. 독립 미리보기에는 플레이어나 성공·실패 판정이 없다. 동일한 경로 모듈의 보폭 테스트는 별도 비제출용 환경에서 진행했다.
 
 모델 재생성이 필요할 때만 tools/bake_roche.py를 사용한다. Python 3.12와 NumPy, Pillow를 설치하고 원본 GLB 경로를 인자로 넘긴다. 변환 결과가 roche17에 저장되므로 수정본은 별도로 보관한다.
 
@@ -25,7 +45,7 @@
 ## 돌길 에셋과 사용 범위
 
 - [TD n°6 - Roche n°17](https://sketchfab.com/3d-models/td-n6-roche-n17-24e318ac63264036a9ec5e5c54f10096) · [yannhautevelle](https://sketchfab.com/yannhautevelle) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). 사용자가 제공한 td_n6_-_roche_n17.glb의 메타데이터 기준. 원본은 보존하고 돌 모양과 표면 색, 법선을 다시 추출했다. 373,544개 삼각형을 디딤돌 3,072개와 자갈 192개로 각각 단순화했다. 재질의 조명 반응, 색, 젖은 효과, 크기와 방향을 변경했다. 배포 시 이 출처와 변경 내역을 함께 제공한다.
-- [Mossy Rock](https://polyhaven.com/a/mossy_rock) · [Poly Haven CC0](https://polyhaven.com/license). 일반 돌 일부의 이끼 색상. 별도 미끄러짐 규칙은 없다.
+- [Mossy Rock](https://polyhaven.com/a/mossy_rock) · [Poly Haven CC0](https://polyhaven.com/license). 이끼돌 표면. 별도 미끄러짐 규칙은 없다.
 - [Forest Floor](https://polyhaven.com/a/forest_floor) · [Poly Haven CC0](https://polyhaven.com/license). 자갈 아래 흙과 낙엽. 두 Poly Haven 재질은 공개 배포된 원본 외부 이미지다.
 - [Godot 4.8](https://godotengine.org/license/) · MIT. 장면 표시, 입력과 삼각형 교차 검사. 실행 파일 배포 시 엔진과 포함 라이브러리의 고지도 챙긴다.
 - 준비 도구인 [NumPy](https://numpy.org/doc/stable/license.html) (BSD-3-Clause)와 [Pillow](https://github.com/python-pillow/Pillow/blob/main/LICENSE) (HPND)는 오프라인 모델 변환에만 사용했다. 게임을 실행할 때 설치할 필요가 없다.
