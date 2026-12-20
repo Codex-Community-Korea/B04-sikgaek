@@ -139,16 +139,10 @@ func build_scenery():
 				block(deer,Vector3(0.27*end,0.26,0.09*side),Vector3(0.075,0.53,0.075),"673a28")
 	deer_nodes = deer.get_children()
 	wildlife_variants.attach(deer)
-	var goal = Course.slope(Vector2(Course.center(Course.FINISH),Course.FINISH+0.85))
-	block(self,goal+Vector3.DOWN*0.12,Vector3(3.6,0.3,1.65),"c8b99a")
-	for side in [-1,1]:
-		block(self,goal+Vector3(1.45*side,1.3,0),Vector3(0.14,3,0.14),"594330")
-	block(self,goal+Vector3.UP*2.55,Vector3(3.2,0.55,0.16),"185547")
-	var sign = Label3D.new()
-	sign.text = "하산 완료"
-	sign.position = goal+Vector3(0,2.55,0.1)
-	sign.font_size = 64
-	add_child(sign)
+	var gate = preload("res://visual/hanok_gate.gd").new()
+	gate.name = "HanokGate"
+	gate.position = Course.slope(Vector2(Course.center(Course.GATE_DISTANCE),Course.GATE_DISTANCE))
+	add_child(gate)
 	rain.amount = 1500
 	rain.lifetime = 0.7
 	rain.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX

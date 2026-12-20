@@ -1,8 +1,9 @@
 extends Node
 
-const STAGE_M := [21.9,43.3,77.6,101.5]
-const STAGE_KEYS := [KEY_1,KEY_2,KEY_3,KEY_4]
-const STAGE_NAMES := ["1 · 좁은 길", "2 · 고라니", "3 · 소나기·돌풍", "4 · 돌계단"]
+const Course = preload("res://route.gd")
+const STAGE_M := [21.9,43.3,77.6,101.5,Course.FINISH-Course.SPACING]
+const STAGE_KEYS := [KEY_1,KEY_2,KEY_3,KEY_4,KEY_5]
+const STAGE_NAMES := ["1 · 좁은 길", "2 · 고라니", "3 · 소나기·돌풍", "4 · 돌계단", "5 · 하산문"]
 var last_stage := -1
 
 
@@ -19,6 +20,8 @@ func setup(owner_hiker, player):
 	walker = player
 	scene_root = player.get_parent()
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	if not OS.is_debug_build() and not "--playtest" in OS.get_cmdline_user_args():
+		return
 	panel = CanvasLayer.new()
 	panel.layer = 12
 	add_child(panel)
@@ -78,7 +81,7 @@ func open_menu():
 	panel.show()
 
 func close_menu():
-	if not panel.visible:
+	if not panel or not panel.visible:
 		return
 	panel.hide()
 	get_tree().paused = previous_pause
@@ -86,12 +89,15 @@ func close_menu():
 		Input.mouse_mode = previous_mouse
 
 func _input(event):
-	if not panel or not (event is InputEventKey and event.pressed and not event.echo):
+	if not scene_root or not (event is InputEventKey and event.pressed and not event.echo):
 		return
 	var key: Key = event.physical_keycode if event.physical_keycode else event.keycode
-	if event.ctrl_pressed and key in STAGE_KEYS and not scene_root.tour.active:
+	var gate_shortcut := key==KEY_5
+	if event.ctrl_pressed and (gate_shortcut or (panel and key in STAGE_KEYS and not scene_root.tour.active)):
 		get_viewport().set_input_as_handled()
 		prepare_stage.call_deferred(STAGE_KEYS.find(key))
+		return
+	if not panel:
 		return
 	if key==KEY_R:
 		last_stage = -1
@@ -133,6 +139,8 @@ func prepare_stage(stage: int):
 			continue
 		stage_pose(held,support,aim_hit,moving)
 		last_stage = stage
+		if STAGE_KEYS[stage]==KEY_5:
+			scene_root.intro = 1.25
 		var stage_cues = scene_root.get_node_or_null("HUD/StageCues")
 		if stage_cues != null and stage_cues.has_method("preview_stage"):
 			stage_cues.preview_stage(stage)
@@ -157,8 +165,8 @@ func prepare():
 	print("Courtesy playtest staged: ",bay.meters,"m; next foot ", "Q" if walker.next==0 else "E", ". Stop and wait behind you; step onto the marked side rock.")
 
 func stage_pose(held: Dictionary,support: Dictionary,aim_hit: Dictionary,moving: int):
-	walker.reset()
-	scene_root.stage_hazards.clear()
+	scene_root.request_restart()
+	scene_root.tutorial.staged = true
 	walker.wind_pressure = 0.0
 	scene_root.crossing = -1
 	scene_root.elapsed = 0.0
@@ -191,7 +199,6 @@ func stage_pose(held: Dictionary,support: Dictionary,aim_hit: Dictionary,moving:
 	walker.cursor_world = aim_hit.position
 	walker.preview = aim_hit
 	walker.show_current_marker()
-	hiker.reset()
 	if DisplayServer.get_name()!="headless":
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 

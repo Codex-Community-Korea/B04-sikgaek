@@ -136,7 +136,7 @@ func tick(delta: float, show_monitor: bool, target: Camera3D, pressure: bool, st
 	lens.fov=focus_fov
 	lens.cull_mask=target.cull_mask & ~SOLE_LAYER
 	lens.far=target.far
-	caption.text=("후방  /  빗길" if storm else "후방") + "  ·  P 끄기"
+	caption.text="후방  /  빗길" if storm else "후방"
 	light.color=Color("e2b269") if pressure else (Color("9dc2d6") if storm else Color("b2c9ad"))
 	buffer.render_target_update_mode=SubViewport.UPDATE_WHEN_VISIBLE
 	updates+=1

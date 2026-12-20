@@ -17,6 +17,12 @@ const NARROW_END := 25.78
 const STAIRS := 101.9
 const STAIRS_END := 116.50
 const FINISH = COUNT * SPACING
+const GATE_DISTANCE := FINISH-0.20
+const GATE_HALF_WIDTH := 1.65
+const PAVING_TOP := -0.013
+const PAVING_START := 0.47
+const PAVING_ROWS := 6
+const PAVING_DEPTH := 0.78
 # Forest encounters share the same real map positions and reversible timing.
 const CROSSINGS = [88 * SPACING, 53.187, 59.893, 123 * SPACING]
 const DEER := 0
@@ -129,6 +135,19 @@ var cut_rng = RandomNumberGenerator.new()
 
 static func slope(p:Vector2) -> Vector3:
 	return Vector3(p.x, height(p.y), -p.y)
+
+# The narrow joints between slabs do not interrupt shoe support.
+static func pick_gate_paving(origin: Vector3, ray: Vector3) -> Vector3:
+	if ray.y>=0.0 or -origin.z<GATE_DISTANCE-15.0:
+		return Vector3.INF
+	var distance := (height(GATE_DISTANCE)+PAVING_TOP-origin.y)/ray.y
+	if distance<0.0 or distance>15.0:
+		return Vector3.INF
+	var at := origin+ray*distance
+	var depth := -at.z-GATE_DISTANCE-PAVING_START
+	if depth<0 or depth>PAVING_ROWS*PAVING_DEPTH or absf(at.x-center(GATE_DISTANCE))>GATE_HALF_WIDTH:
+		return Vector3.INF
+	return at
 
 static func center(d: float) -> float:
 	return spine(d)+detour(d)
