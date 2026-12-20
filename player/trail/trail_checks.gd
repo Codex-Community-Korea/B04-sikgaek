@@ -41,6 +41,9 @@ func run(trail) -> int:
 	var camera: Camera3D = scene.get_viewport().get_camera_3d()
 	var initial := camera.global_basis
 	var saved: Vector3 = player.cursor_world
+	var target := Vector3(0.64,-0.129,0)
+	var first_move := InputEventMouseMotion.new()
+	first_move.relative = (camera.unproject_position(target)-camera.unproject_position(saved))/0.6
 	look(true)
 	var turn := InputEventMouseMotion.new()
 	turn.relative = Vector2(680,-110)
@@ -48,8 +51,12 @@ func run(trail) -> int:
 	await ticks(20)
 	check(player.looking and initial.z.dot(camera.global_basis.z)<0.7,"free look")
 	look(false)
-	await ticks(38)
 	check(not player.looking and initial.z.dot(camera.global_basis.z)>0.999 and saved==player.cursor_world,"look return")
+	press(KEY_E)
+	scene.get_viewport().push_input(first_move)
+	check(player.holding and player.cursor_world.distance_to(target)<0.005,"instant re-aim "+str(player.cursor_world))
+	press(KEY_E,false)
+	await ticks(38)
 	press(KEY_Q)
 	press(KEY_E)
 	await ticks(14)
@@ -100,7 +107,9 @@ func run(trail) -> int:
 	check(player.stumble and player.fatigue>=1 and absf(player.sway)<0.2 and landings==0,"exhaustion")
 	press(KEY_A,false)
 	press(KEY_E,false)
-	await ticks(66)
+	await ticks(38)
+	check(-player.eyes.global_basis.z.y>0.6 and scene.fade<0.1,"sky before blackout")
+	await ticks(28)
 
 	press(KEY_E)
 	await ticks(12)

@@ -227,12 +227,12 @@ func _unhandled_input(event):
 						_begin(Phase.SWING)
 				return
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and not holding and phase == Phase.READY and return_time == 0:
-		looking = event.pressed
-		if looking:
+		if event.pressed and not looking:
+			looking = true
 			gaze = Vector2(0,-0.075)
 			rig.marker.hide()
-		else:
-			rig.show_target(preview,facing,can_step(next,preview),next)
+		elif not event.pressed:
+			end_look()
 		return
 	if looking and event is InputEventMouseMotion:
 		gaze -= event.relative*0.003
@@ -248,6 +248,17 @@ func _unhandled_input(event):
 			_aim()
 		return
 	super._unhandled_input(event)
+
+func end_look():
+	if not looking:
+		return
+	# A motion event may follow button-up before the next physics tick.
+	looking = false
+	gaze = Vector2.ZERO
+	rear_orbit = Vector2.ZERO
+	eyes.basis = Basis(Vector3.RIGHT,-deg_to_rad(look_down_degrees))
+	get_parent().position_rear()
+	rig.show_target(preview,facing,can_step(next,preview),next)
 
 func lift_foot():
 	holding = true
@@ -284,8 +295,13 @@ func _physics_process(delta):
 	var intro: float = get_parent().intro
 	var pitch := lerpf(-deg_to_rad(look_down_degrees),0.135,smoothstep(0.0,1.88,intro))
 	var rot := Vector3(gaze.y,gaze.x,0) if looking else Vector3(pitch,0,0)
-	var roll: float = -camera_roll*(sway*0.048+rig.fall*0.68)
-	rot.x += absf(rig.fall)*0.64
+	var roll: float = -camera_roll*(sway*0.048+rig.fall*0.91)
+	if stumble:
+		# Lose footing, catch a glimpse of the sky, then settle after impact.
+		var t := FALL_TIME-return_time
+		var sky := smoothstep(0.09,0.49,t)-0.12*smoothstep(0.54,0.74,t)
+		rot.x = lerpf(pitch,1.18,sky*camera_roll)
+		rot.y = -fall_side*0.38*sky*camera_roll
 	var target := Basis.from_euler(rot)*Basis(Vector3.BACK,roll)
 	eyes.basis = eyes.basis.slerp(target,1.0-exp(-12.0*delta)) if intro<=0 else target
 

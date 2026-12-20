@@ -99,13 +99,7 @@ func _input(event):
 				started = -1.0
 				finish = -1.0
 
-func _physics_process(delta):
-	time += delta
-	flash = maxf(0,flash-5*delta)
-	fade = smoothstep(0.58,0.88,player.FALL_TIME-player.return_time) if player.stumble else maxf(0,fade-4*delta)
-	intro = maxf(0.0,intro-delta)
-	if not player.initialized:
-		return
+func position_rear():
 	var center: Vector3 = player.pelvis + Vector3(0,-0.04,-0.20)
 	var offset := Vector3(1.24,1.88,1.68)
 	var orbit: Vector2 = player.rear_orbit
@@ -113,6 +107,15 @@ func _physics_process(delta):
 	offset = Vector3(0,sin(pitch),cos(pitch)).rotated(Vector3.UP,atan2(offset.x,offset.z)+orbit.x)*offset.length()
 	$Rear.global_position = center + offset
 	$Rear.look_at(center)
+
+func _physics_process(delta):
+	time += delta
+	flash = maxf(0,flash-5*delta)
+	fade = smoothstep(0.71,0.98,player.FALL_TIME-player.return_time) if player.stumble else maxf(0,fade-4*delta)
+	intro = maxf(0.0,intro-delta)
+	if not player.initialized:
+		return
+	position_rear()
 	# Never rotate a rock underneath a planted foot or a committed preview.
 	var fixed := {}
 	for hit in player.contacts+[player.preview,player.locked]:

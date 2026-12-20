@@ -94,7 +94,6 @@ func toggle():
 		p.left = false
 		p.right = false
 		p.precise = false
-		p.looking = false
-		p.need_target = true
+		p.end_look()
 	if DisplayServer.get_name() != "headless":
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if visible else Input.MOUSE_MODE_CAPTURED
