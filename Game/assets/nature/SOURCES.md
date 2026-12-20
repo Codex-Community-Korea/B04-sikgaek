@@ -1,0 +1,8 @@
+- nature/dry_branches_medium_01: 3개 마른 나뭇가지 2K 원본. Rico Cilliers. https://polyhaven.com/a/dry_branches_medium_01
+- nature/namaqualand_stones_01: 개별 돌 5개 2K 원본. Greg Zaal (촬영), Jenelle van Heerden (모델링). https://polyhaven.com/a/namaqualand_stones_01 ; 돌을 3~12cm 정도로 축소 배치할 것. 지질/지역 정확성은 미확인.
+- nature/rock_moss_set_01: 이끼 바위 6개 2K 원본. Kless Gyzen. https://polyhaven.com/a/rock_moss_set_01
+- nature/sand_rocks_small_01: 작은 돌이 여러 개 포함된 스캔 2K 원본. Rob Tuytel, Rico Cilliers. https://polyhaven.com/a/sand_rocks_small_01 ; 한 덩어리 고밀도 원본이므로 반복 배치 자제.
+- nature/modular_wooden_pier: 목재 판재, 지지대, 데크 7개 원본. Rico Cilliers. https://polyhaven.com/a/modular_wooden_pier
+- nature/LeafSet012: ambientCG의 촬영 기반 잎 아틀라스(2019년 공개, Photometric Stereo). https://ambientcg.com/view?id=LeafSet012 ; 원본 2K JPG 마스크/컬러/노멀/높이/거칠기 포함. 개별 낙엽 5종 oak_leaf_01~05.glb는 원본 색과 투명도 텍스처를 결합하고 곡면 카드 메시로 직접 가공. 잎 모양은 참나무류지만 정확한 국내 수종은 미확인. Godot에서 GLB 바로 이용. 
+- nature/wood_stairs/trail_stairs_6steps.glb: 직접 만든 6단 등산로 목재 계단, Rob Tuytel의 Rough Wood 원본 4K 색상/노멀 텍스처 사용. https://polyhaven.com/a/rough_wood ; 개별 발판 객체 Tread_0X, 지지대 Support_0X. 폭 1.2m, 단고 0.15m, 단너비 0.31m. Godot에서 충돌체 별도 지정. 원본 외부 기성 계단을 다운받은 것이 아니라 이번 작업에서 Blender로 가공.
+- 위 모든 외부 자연 에셋은 CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/), 상업적 사용/변경/재배포 가능. Poly Haven license https://polyhaven.com/license ; ambientCG license https://docs.ambientcg.com/license/ . Poly Haven 다운로드 파일 크기/MD5 확인 완료.
