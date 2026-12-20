@@ -71,3 +71,13 @@ Codex로 route.gd의 길이와 위험 발판 배치를 조정하고 inspect.gd�
 - [Forest Floor](https://polyhaven.com/a/forest_floor) · [Poly Haven CC0](https://polyhaven.com/license). 돌 사이와 주변의 흙 및 낙엽. 두 Poly Haven 재질은 공개 배포된 원본 외부 이미지다.
 - [Godot 4.8](https://godotengine.org/license/) · MIT. 장면 표시, 입력과 삼각형 교차 검사. 실행 파일 배포 시 엔진과 포함 라이브러리의 고지도 챙긴다.
 - 준비 도구인 [NumPy](https://numpy.org/doc/stable/license.html) (BSD-3-Clause)와 [Pillow](https://github.com/python-pillow/Pillow/blob/main/LICENSE) (HPND)는 오프라인 모델 변환에만 사용했다. 게임을 실행할 때 설치할 필요가 없다.
+
+
+## 통합 플레이 데모 · 2026-12-20
+
+- F5로 하산을 시작한다. 팀 Map의 117.6m 길과 밟는 순서는 그대로다. 화면 상단에 돌길 / 숲길 / 비바람 / 도착 상태가 표시된다. 이 표시는 진행 안내이며 리스폰은 R로 시작점 재시작이다.
+- F8은 조작 중이 아닐 때 경로 보기로 전환한다. Space 재생/정지, ↑/↓ 이동, 1/2/3 구간 이동, End 도착, F8 또는 Esc로 플레이 복귀. 플레이어의 시간, 발과 진행은 움직이지 않는다. 명령줄 테스트 시작용으로는 `-- --tour`도 가능하다.
+- 가능 지점에만 흰 발자국을 표시한다. 실제 돌 표면을 따라가고 위험한 지점은 옅게 붉어진다. 흰 발자국 없이 회색 괄호만 있으면 너무 멀다. 기울기 표시 방향은 발바닥 접촉면의 낮은 쪽이다. 평평한 돌에는 표시하지 않는다.
+- Granite V4는 길 바깥 11개 장식으로만 사용한다. 기존 플레이용 돌의 삼각형 검사와 발 높이는 동일하다. Granite V4 가공/출처는 [에셋 안내](assets/granite_v4/README.md), 원래 스캔과 사용 범위는 이 문서의 라이선스 목록을 따른다. 멀리 보이는 산은 별도 사진 없이 프로시저럴 셰이더로 제작했다.
+- 제작: 행사 당일 기존 팀 Map/보행/UI 커밋을 병합한 뒤 ChatGPT의 개발 지원으로 경로 보기, 진행 표시, 정확한 표면 발자국, 경사 시각화와 하늘 셰이더를 작성했다. 행사 전 테스트 프로젝트와 전용 리소스는 포함하지 않았다.
+- 검증 명령: `godot --headless --fixed-fps 60 -- --verify` (전체 211걸음, 도착, R, 경로 보기 복귀, 동일 돌 가운데/경사 차이), `godot --headless --script res://tools/test_map.gd --quit-after 3`, `godot --headless --script res://tools/test_wet.gd --quit-after 3`. 자동 테스트는 창을 띄워 직접 플레이하는 검증과 별개다.

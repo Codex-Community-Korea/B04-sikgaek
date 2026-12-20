@@ -140,7 +140,8 @@ func contact(hit: Dictionary) -> Dictionary:
 	if s.kind == Course.LOOSE or s.kind == Course.MOSS:
 		risk += 0.55
 	return {"position":center,"normal":normal,"supported":ok,"index":hit.index,
-		"risk":risk,"downhill":downhill,"wet":s.kind == Course.WET}
+		"risk":risk,"downhill":downhill,"wet":s.kind == Course.WET,
+		"face_normal":hit.get("normal",normal),"visual_risk":smoothstep(0.08,0.72,risk)}
 
 func terrain(origin: Vector3, ray: Vector3) -> Dictionary:
 	var hit: Dictionary = route.pick(origin,ray)
@@ -177,7 +178,13 @@ func can_step(i: int, hit: Dictionary) -> bool:
 	return width >= -0.22 and offset.y >= -0.42 and offset.y <= 0.235 and offset.z <= 0.40 \
 		and (width >= 0.16 or absf(offset.z) >= 0.31)
 
-func _aim():
+func preview_legal() -> bool:
+	return initialized and phase != Phase.SWING and return_time<=0 and (not holding or absf(sway)<SAFE_RELEASE) and can_step(next,preview)
+
+func show_current_marker():
+	rig.show_target(preview,facing,preview_legal() and preview.has("index"),next,route)
+
+func _aim(rebuild_marker := true):
 	if complete or looking or return_time > 0:
 		rig.marker.hide()
 		return
@@ -195,7 +202,10 @@ func _aim():
 	var ray := cam.project_ray_normal(pixel)
 	preview = terrain(origin,ray)
 	cursor_world = origin+ray*2.0 if preview.is_empty() else preview.position
-	rig.show_target(preview,facing,can_step(next,preview),next)
+	if rebuild_marker:
+		show_current_marker()
+	elif not preview_legal() or preview.get("index",-1)!=rig.marker_piece:
+		rig.marker.hide()
 
 func _unhandled_input(event):
 	if event is InputEventKey:
@@ -237,7 +247,7 @@ func _unhandled_input(event):
 				elif not event.pressed and holding:
 					if absf(sway) >= SAFE_RELEASE:
 						withdraw(true)
-					elif held_time < LIFT_TIME or not can_step(next,preview):
+					elif not can_step(next,preview):
 						withdraw(false)
 					else:
 						holding = false
@@ -264,7 +274,7 @@ func _unhandled_input(event):
 		aim += event.relative*(0.16 if precise else 0.6)/get_viewport().get_visible_rect().size.y
 		# Cast with the displayed camera before the next weight shift moves it.
 		if initialized and not need_target:
-			_aim()
+			_aim(false)
 		return
 	super._unhandled_input(event)
 
@@ -277,7 +287,7 @@ func end_look():
 	rear_orbit = Vector2.ZERO
 	eyes.basis = Basis(Vector3.RIGHT,-deg_to_rad(look_down_degrees))
 	get_parent().position_rear()
-	rig.show_target(preview,facing,can_step(next,preview),next)
+	show_current_marker()
 
 func lift_foot():
 	# Carry any remaining imbalance into the next stride.
@@ -317,6 +327,8 @@ func _physics_process(delta):
 	super._physics_process(delta)
 	if not initialized:
 		return
+	if phase!=Phase.SWING:
+		show_current_marker()
 	var pace := chain/4.0
 	eyes.fov = lerpf(eyes.fov,72.0+camera_roll*pace*3.0,1-exp(-6*delta))
 	var orbit := Vector2(gaze.x,clampf(gaze.y+0.075,-0.85,0.54)) if looking else Vector2.ZERO

@@ -2,6 +2,17 @@ extends Node3D
 
 var marker := MeshInstance3D.new()
 var afterglow: Tween
+var marker_peril := 0.0
+var desired_peril := 0.0
+var marker_piece := -2
+var marker_foot := -1
+var wrapped_at := Vector3.INF
+var wrapped_basis := Basis.IDENTITY
+var wrapped_piece := -2
+var wrapped_stone := Transform3D.IDENTITY
+var flat_marker := PlaneMesh.new()
+const MARKER_GRID := Vector2i(12,14)
+const MARKER_SIZE := Vector2(0.42,0.49)
 var legs := []
 var body := Node3D.new()
 
@@ -112,9 +123,9 @@ func _ready():
 			piece.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			piece.add_child(shadow)
 	add_child(marker)
-	marker.mesh = PlaneMesh.new()
-	marker.mesh.center_offset = Vector3.UP * 0.004
-	marker.mesh.size = Vector2(0.42,0.49)
+	marker.mesh = flat_marker
+	flat_marker.center_offset = Vector3.UP * 0.009
+	flat_marker.size = MARKER_SIZE
 	marker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var mat := ShaderMaterial.new()
 	mat.shader = preload("res://player/sole.gdshader")
@@ -136,15 +147,86 @@ func landed():
 	afterglow = create_tween()
 	afterglow.tween_property(marker.material_override, "shader_parameter/fade", 0.0, 0.24)
 
-func show_target(hit, facing, valid, foot):
+# Project the footprint tessellation onto only the aimed stone. Invalid samples are
+# clipped at its lip. Ordinary depth testing still hides it behind other rocks.
+func wrap_marker(hit: Dictionary, facing: Basis, route):
+	var stone = route.stones[hit.index]
+	var origin: Vector3 = hit.position
+	var tilt := Basis(Quaternion(Vector3.UP,hit.normal))*facing
+	var rock_transform: Transform3D = stone.node.transform
+	if wrapped_piece==hit.index and wrapped_at.is_equal_approx(origin) and wrapped_basis.is_equal_approx(tilt) and wrapped_stone.is_equal_approx(rock_transform):
+		return
+	wrapped_piece = hit.index
+	wrapped_at = origin
+	wrapped_basis = tilt
+	wrapped_stone = rock_transform
+	var samples := PackedVector3Array()
+	var uvs := PackedVector2Array()
+	var stride := MARKER_GRID.x+1
+	for y in MARKER_GRID.y+1:
+		for x in stride:
+			var uv := Vector2(x,y)/Vector2(MARKER_GRID)
+			var plane := (uv-Vector2(0.5,0.5))*MARKER_SIZE
+			var p := origin+tilt*Vector3(plane.x,0,plane.y)
+			var top: Vector3 = route.top_at(stone,Vector2(p.x,-p.z))
+			samples.append(top+Vector3.UP*0.014-origin if top.is_finite() else Vector3.INF)
+			uvs.append(uv)
+	var indexes := PackedInt32Array()
+	for y in MARKER_GRID.y:
+		for x in MARKER_GRID.x:
+			var a := x+y*stride
+			var b := a+1
+			var c := a+stride
+			var d := c+1
+			if samples[a].is_finite() and samples[b].is_finite() and samples[c].is_finite():
+				indexes.append_array(PackedInt32Array([a,b,c]))
+			if samples[b].is_finite() and samples[c].is_finite() and samples[d].is_finite():
+				indexes.append_array(PackedInt32Array([b,d,c]))
+	# Do not include infinities in the renderer's vertex buffer/AABB.
+	for i in samples.size():
+		if not samples[i].is_finite():
+			samples[i] = Vector3.ZERO
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = samples
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	arrays[Mesh.ARRAY_INDEX] = indexes
+	var mesh := ArrayMesh.new()
+	if not indexes.is_empty():
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
+	marker.mesh = mesh
+	marker.global_transform = Transform3D(Basis.IDENTITY,origin)
+
+func show_target(hit, facing, valid, foot, route=null):
 	if afterglow and afterglow.is_valid():
 		afterglow.kill()
 	marker.material_override.set_shader_parameter("fade", 1.0)
-	marker.visible = not hit.is_empty() and hit.supported
+	var was_visible := marker.visible
+	marker.visible = valid and not hit.is_empty() and hit.supported
 	if marker.visible:
-		marker.global_transform = Transform3D(Basis(Quaternion(Vector3.UP,hit.normal))*facing, hit.position)
+		if route and hit.has("index"):
+			wrap_marker(hit,facing,route)
+		else:
+			marker.mesh = flat_marker
+			wrapped_piece = -2
+			marker.global_transform = Transform3D(Basis(Quaternion(Vector3.UP,hit.normal))*facing, hit.position)
 		marker.material_override.set_shader_parameter("valid", valid)
+		var piece: int = hit.get("index",-1)
+		desired_peril = hit.get("visual_risk",0.0)
+		# The same sole-fitted plane that influences balance also orients the graphic.
+		var normal: Vector3 = hit.normal
+		marker.material_override.set_shader_parameter("downhill_uv",Vector2(normal.dot(facing.x),normal.dot(facing.z)))
+		if not was_visible or piece != marker_piece or foot != marker_foot:
+			marker_peril = desired_peril
+			marker.material_override.set_shader_parameter("peril",marker_peril)
+		marker_piece = piece
+		marker_foot = foot
 		marker.material_override.set_shader_parameter("side", -1.0 if foot == 0 else 1.0)
+
+func _process(delta: float):
+	if marker.visible and marker.material_override:
+		marker_peril = lerpf(marker_peril,desired_peril,1.0-exp(-23.0*delta))
+		marker.material_override.set_shader_parameter("peril",marker_peril)
 
 func segment(node, a: Vector3, b: Vector3, right: Vector3):
 	var axis := (b-a).normalized()

@@ -7,6 +7,7 @@ var time = 0.0
 
 var light: DirectionalLight3D
 var sky: Environment
+var ridge_material: ShaderMaterial
 var deer = Node3D.new()
 var rain = CPUParticles3D.new()
 var crossing = -1
@@ -42,7 +43,12 @@ func build_map():
 	sky.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	sky.ambient_light_color = Color("d8e0ff")
 	sky.ambient_light_energy = 0.72
-	sky.background_mode = Environment.BG_COLOR
+	sky.background_mode = Environment.BG_SKY
+	sky.sky = Sky.new()
+	ridge_material = ShaderMaterial.new()
+	ridge_material.shader = preload("res://visual/ridge_layers.gdshader")
+	sky.sky.sky_material = ridge_material
+	sky.fog_sky_affect = 0.0
 	sky.fog_enabled = true
 	sky.fog_density = 0.045
 	build_scenery()
@@ -142,6 +148,7 @@ func update_events(delta, previous, focus):
 	sky.background_color = Color("c8d8e1").lerp(Color("56697a"),blend)
 	sky.fog_light_color = sky.background_color
 	sky.fog_density = 0.045+blend*0.05
+	ridge_material.set_shader_parameter("storm",blend)
 	light.light_energy = 0.78-blend*0.55
 	sky.ambient_light_energy = 0.72-blend*0.22
 	rain.emitting = storm

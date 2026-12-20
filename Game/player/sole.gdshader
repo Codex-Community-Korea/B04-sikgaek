@@ -1,11 +1,27 @@
 shader_type spatial;
-render_mode unshaded, shadows_disabled, depth_draw_never;
+render_mode unshaded, shadows_disabled, depth_draw_never, cull_disabled;
 uniform bool valid;
+uniform float peril : hint_range(0.0, 1.0) = 0.0;
 uniform float side;
 uniform float fade = 1.0;
 
+// The projected face normal points downslope. Keep this in unmirrored UV.
+uniform vec2 downhill_uv = vec2(0.0);
+float downhill_mark(vec2 q, vec2 raw){
+	float len_dir=length(raw);
+	vec2 axis=raw/max(len_dir,0.0001);
+	vec2 transverse=vec2(-axis.y,axis.x);
+	vec2 m=vec2(dot(q,axis),dot(q,transverse));
+	float across=abs(m.y);
+	float notch=abs(m.x+across*0.73-0.010);
+	float edge=max(notch-0.0037,across-0.022);
+	float aa=max(fwidth(edge)*0.63,0.0012);
+	return (1.0-smoothstep(-aa,aa,edge))*smoothstep(0.078,0.25,len_dir);
+}
+
 void fragment() {
 	vec2 p = (UV - 0.5) * vec2(0.42,0.49);
+	vec2 unmirrored = p;
 	p.x *= side;
 	float toe = (length((p - vec2(-0.003,-0.049)) / vec2(0.060,0.086))-1.0)*0.06;
 	float heel = (length((p - vec2(0.003,0.081)) / vec2(0.049,0.054))-1.0)*0.05;
@@ -13,6 +29,10 @@ void fragment() {
 	float d = min(min(toe,heel),arch);
 	float halo = exp(-dot(p,p*vec2(100.0,65.0)));
 	float sole = 1.0-smoothstep(-0.024,0.034,d);
-	ALBEDO = vec3(1.0);
-	ALPHA = min(1.0,0.62*sole+0.72*halo) * (valid ? 1.0 : 0.16) * fade;
+	float rim = smoothstep(-0.028,0.020,d);
+	float fray = smoothstep(-0.14,0.32,sin(p.x*96.0+p.y*25.0)*sin(p.y*67.0));
+	ALBEDO = mix(vec3(1.0,0.99,0.96),vec3(0.80,0.28,0.28),peril);
+	float slope_mark = downhill_mark(unmirrored,downhill_uv) * (1.0-smoothstep(-0.013,0.000,d));
+	ALBEDO = mix(ALBEDO,vec3(0.13,0.16,0.17),slope_mark*0.55);
+	ALPHA = min(1.0,0.66*sole+0.68*halo) * (1.0-0.42*peril*rim*fray) * (valid ? 1.0 : 0.0) * fade;
 }

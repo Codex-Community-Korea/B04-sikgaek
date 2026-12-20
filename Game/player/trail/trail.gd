@@ -7,10 +7,14 @@ var cursor := Control.new()
 var flash := 0.0
 var contact_point := Vector3.ZERO
 var fade := 0.0
+const Flyover = preload("res://player/trail/route_flyover.gd")
+var tour = Flyover.new()
+var checkpoints := Label.new()
 @onready var player = $Player
 
 func _ready():
 	build_map()
+	build_shoulder_stones()
 	player.eyes.environment = sky
 	$Rear.environment = sky
 	player.eyes.make_current()
@@ -24,6 +28,23 @@ func _ready():
 	font.font_weight = 600
 	$HUD/Hint.add_theme_font_override("font",font)
 	$HUD/Hint.add_theme_constant_override("line_spacing",6)
+	tour.environment = sky
+	tour.fov = 68
+	tour.far = 130.0
+	add_child(tour)
+	checkpoints.add_theme_font_override("font",font)
+	checkpoints.add_theme_font_size_override("font_size",17)
+	checkpoints.add_theme_constant_override("outline_size",5)
+	checkpoints.add_theme_color_override("font_outline_color",Color(0.02,0.04,0.04,0.88))
+	checkpoints.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	checkpoints.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	$HUD.add_child(checkpoints)
+	checkpoints.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	checkpoints.offset_right = -22.0
+	checkpoints.offset_left = -375.0
+	checkpoints.offset_top = 20.0
+	checkpoints.offset_bottom = 51.0
+	update_checkpoints(0.0,false)
 	cursor.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	$HUD.add_child(cursor)
 	cursor.draw.connect(draw_cursor)
@@ -31,6 +52,50 @@ func _ready():
 		$Rear.make_current()
 	if "--verify" in OS.get_cmdline_user_args():
 		call_deferred("verify")
+	elif "--tour" in OS.get_cmdline_user_args():
+		call_deferred("auto_tour")
+
+func auto_tour():
+	for tick in 5:
+		await get_tree().physics_frame
+	intro = 0.0
+	toggle_tour()
+
+func update_checkpoints(meters: float, viewing: bool):
+	var section := 3 if meters>=Course.FINISH else Course.section(meters)
+	var names := PackedStringArray()
+	for i in Flyover.SECTIONS.size():
+		var icon := "●" if i==section else ("✓" if i<section else "○")
+		names.append(icon+" "+Flyover.SECTIONS[i])
+	checkpoints.text = "   /   ".join(names)
+	if viewing:
+		checkpoints.text += "\n경로 보기   %.1f / %.1f m" % [meters,Course.FINISH]
+
+func toggle_tour():
+	if tour.active:
+		tour.close()
+		player.process_mode = Node.PROCESS_MODE_INHERIT
+		player.show_current_marker()
+		update_checkpoints(distance_m,false)
+		return
+	if not player.initialized or player.phase!=player.Phase.READY or player.holding or player.return_time>0 or player.looking:
+		return
+	tour.start(distance_m,get_viewport().get_camera_3d(),self)
+	player.left = false
+	player.right = false
+	player.rig.marker.hide()
+	player.process_mode = Node.PROCESS_MODE_DISABLED
+
+func build_shoulder_stones():
+	# Granite V4 is decorative. Clickable footholds retain the exact Map triangle mesh.
+	var kit = preload("res://assets/granite_v4/kit.gd").new()
+	for i in 11:
+		var meters := 7.0+i*10.1
+		var side := 1 if i%2==0 else -1
+		var p := Vector2(Course.center(meters)+side*(2.50+float(i%3)*0.22),meters)
+		var stone: MeshInstance3D = kit.make_stone(i,2 if meters>=Course.STORM else 0,Vector2(0.64,0.51),0.36*i)
+		stone.position += Course.slope(p)+Vector3.UP*0.035
+		add_child(stone)
 
 func landing(_foot,point,_normal,_supported):
 	contact_point = point
@@ -40,7 +105,7 @@ func draw_cursor():
 	var screen := get_viewport().get_visible_rect()
 	if fade > 0:
 		cursor.draw_rect(screen,Color(0.035,0.021,0.015,fade))
-	if not player.initialized or player.looking or intro>0 or player.return_time>0:
+	if tour.active or not player.initialized or player.looking or intro>0 or player.return_time>0:
 		return
 	var cam := get_viewport().get_camera_3d()
 	if flash>0 and not cam.is_position_behind(contact_point):
@@ -52,12 +117,17 @@ func draw_cursor():
 	if cam.is_position_behind(player.cursor_world):
 		return
 	var at := cam.unproject_position(player.cursor_world)
-	var valid: bool = player.can_step(player.next,player.preview)
+	var valid: bool = player.preview_legal()
 	if not valid:
-		cursor.draw_arc(at,6,0,TAU,24,Color(0,0,0,0.65),3,true)
-		cursor.draw_arc(at,6,0,TAU,24,Color("f5c184"),1.5,true)
-	else:
-		cursor.draw_circle(at,3,Color.WHITE)
+		if player.preview.has("index") and player.preview.supported and player.preview.position.distance_to(player.feet[1-player.next])>player.MAX_SPAN:
+			for side in [-1.0,1.0]:
+				var bracket := at+Vector2(side*6.0,0.0)
+				cursor.draw_line(bracket+Vector2(0,-3),bracket+Vector2(0,3),Color(0.86,0.87,0.85,0.66),1.4,true)
+				cursor.draw_line(bracket+Vector2(-side*3,0),bracket,Color(0.86,0.87,0.85,0.66),1.4,true)
+		else:
+			for j in 3:
+				var start := j*TAU/3.0
+				cursor.draw_arc(at,6.0,start+0.18,start+1.20,10,Color(0.84,0.84,0.82,0.46),1.4,true)
 	if player.holding or player.wet_time_left>0:
 		# The bead falls toward the loaded side. The open arc shrinks with fatigue.
 		var risk := maxf(player.fatigue,absf(player.sway))
@@ -79,7 +149,22 @@ func _input(event):
 	if intro>0 and (event is InputEventKey or event is InputEventMouseButton):
 		intro = 0
 	if event is InputEventKey and event.pressed and not event.echo:
-		match event.physical_keycode:
+		var key: Key = event.physical_keycode if event.physical_keycode else event.keycode
+		if key==KEY_F8:
+			toggle_tour()
+			get_viewport().set_input_as_handled()
+			return
+		if tour.active:
+			match key:
+				KEY_ESCAPE: toggle_tour()
+				KEY_SPACE: tour.automatic = not tour.automatic
+				KEY_1: tour.seek(0)
+				KEY_2: tour.seek(1)
+				KEY_3: tour.seek(2)
+				KEY_END: tour.seek(3)
+			get_viewport().set_input_as_handled()
+			return
+		match key:
 			KEY_ESCAPE:
 				get_tree().quit()
 			KEY_V:
@@ -103,6 +188,11 @@ func position_rear():
 	$Rear.look_at(center)
 
 func _physics_process(delta):
+	if tour.active:
+		tour.tick(delta,Input.get_axis("ui_down","ui_up"))
+		update_checkpoints(tour.position_m,true)
+		$HUD/Hint.text = "경로 테스트 · 진행 기록 없음\n↑/↓ 탐색   Space 재생/정지   1/2/3 구간   End 도착   F8 돌아가기"
+		return
 	time += delta
 	flash = maxf(0,flash-5*delta)
 	fade = smoothstep(0.71,0.98,player.FALL_TIME-player.return_time) if player.stumble else maxf(0,fade-4*delta)
@@ -112,6 +202,7 @@ func _physics_process(delta):
 	var previous = distance_m
 	distance_m = clampf(-player.pelvis.z,0,Course.FINISH)
 	update_events(delta,previous,player.pelvis)
+	update_checkpoints(Course.FINISH if player.complete else distance_m,false)
 	position_rear()
 	# Never rotate a rock underneath a planted foot or a committed preview.
 	var fixed := {}
@@ -165,7 +256,9 @@ func _physics_process(delta):
 func verify():
 	for tick in 5:
 		await get_tree().physics_frame
-	var failures := 0
+	var failures := await verify_flyover()
+	failures += verify_same_stone_slope()
+	failures += await verify_quick_tap()
 	var continuous := "--flow" in OS.get_cmdline_user_args()
 	var longest := 0.0
 	var max_link := 0.0
@@ -258,3 +351,82 @@ func verify():
 		failures+=1
 	print("After restart: ",failures," failures")
 	get_tree().quit(1 if failures else 0)
+
+
+func verify_flyover() -> int:
+	var feet_before: Array[Vector3] = player.feet.duplicate()
+	var cam_before := get_viewport().get_camera_3d()
+	var distance_before: float = distance_m
+	var toggle := InputEventKey.new()
+	toggle.physical_keycode = KEY_F8
+	toggle.pressed = true
+	get_viewport().push_input(toggle)
+	for i in 10:
+		await get_tree().physics_frame
+	var passed: bool = tour.active and tour.position_m>distance_before and get_viewport().get_camera_3d()==tour
+	for i in range(1,4):
+		var key := InputEventKey.new()
+		key.physical_keycode = [KEY_1,KEY_2,KEY_3,KEY_END][i]
+		key.pressed = true
+		get_viewport().push_input(key)
+		passed = passed and is_equal_approx(tour.position_m,Flyover.BOUNDARIES[i])
+	get_viewport().push_input(toggle)
+	await get_tree().physics_frame
+	passed = passed and not tour.active and distance_m==distance_before and player.feet==feet_before and player.steps==0 and started<0 and get_viewport().get_camera_3d()==cam_before
+	print("Flyover reaches 39.2 / 72.8 / 117.6m; preserves live spawn and clock: ",passed)
+	return 0 if passed else 1
+
+func verify_same_stone_slope() -> int:
+	for idx in path.stones.size():
+		var stone = path.stones[idx]
+		if stone.cut_slope==0.0 or stone.kind!=Course.STABLE:
+			continue
+		var top: Vector3 = path.top_at(stone,stone.point)
+		var center: Dictionary = player.contact({"index":idx,"point":top})
+		if not center.supported:
+			continue
+		var side := signf(stone.cut_slope)
+		for n in range(3,21):
+			var p: Vector3 = path.top_at(stone,stone.point+Vector2(side*n*0.012,0))
+			if not p.is_finite():
+				continue
+			var face: Dictionary = player.contact({"index":idx,"point":p})
+			if not face.supported or absf(face.downhill-center.downhill)<0.15:
+				continue
+			player.rig.show_target(face,player.facing,true,0,path)
+			var direction: Vector2 = player.rig.marker.material_override.get_shader_parameter("downhill_uv")
+			player.show_current_marker()
+			var ok: bool = signf(direction.x)==side and face.risk>center.risk
+			print("Same stone ",idx," center/cut sole angle ",rad_to_deg(Vector3.UP.angle_to(center.normal))," / ",rad_to_deg(Vector3.UP.angle_to(face.normal)),"; signed downhill ",center.downhill," / ",face.downhill,"; cue ",direction)
+			return 0 if ok else 1
+	print("No valid comparison for center and cut side on same rock")
+	return 1
+
+func verify_quick_tap() -> int:
+	var rock = path.stones[path.steps[0]]
+	var aim_world: Vector3 = path.top_at(rock,rock.point)
+	var cam := get_viewport().get_camera_3d()
+	var input := InputEventMouseMotion.new()
+	input.relative = (cam.unproject_position(aim_world)-cam.unproject_position(player.cursor_world))/0.6
+	get_viewport().push_input(input)
+	for tick in 2:
+		await get_tree().physics_frame
+	var valid: bool = player.preview_legal() and player.rig.marker.visible
+	var key := InputEventKey.new()
+	key.physical_keycode = KEY_E
+	key.pressed = true
+	get_viewport().push_input(key)
+	key = key.duplicate()
+	key.pressed = false
+	get_viewport().push_input(key)
+	for tick in 45:
+		await get_tree().physics_frame
+	var passed: bool = valid and player.steps==1 and player.feet[1].distance_to(aim_world)<0.005
+	print("Valid marked tap without hold time accepts exact point: ",passed)
+	var restart := InputEventKey.new()
+	restart.physical_keycode = KEY_R
+	restart.pressed = true
+	get_viewport().push_input(restart)
+	for tick in 6:
+		await get_tree().physics_frame
+	return 0 if passed and player.steps==0 else 1
