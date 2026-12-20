@@ -1,6 +1,7 @@
 extends Node3D
 
 const Course = preload("res://player/trail/team/route.gd")
+const DEPTH := 0.129
 var rng := RandomNumberGenerator.new()
 var timber: Array[Transform3D] = []
 var cord: Array[Transform3D] = []
@@ -8,6 +9,8 @@ var bark: Array[Transform3D] = []
 var sprays: Array[Transform3D] = []
 var shrubs: Array[Transform3D] = []
 var chips: Array[Transform3D] = []
+var sun := DirectionalLight3D.new()
+var env := Environment.new()
 
 func _ready():
 	rng.seed = 849
@@ -51,10 +54,8 @@ func _ready():
 	var hemp := StandardMaterial3D.new()
 	hemp.albedo_color=Color("bcad89")
 	batch(cord,tube(1.0),hemp)
-	var leaves := StandardMaterial3D.new()
-	leaves.vertex_color_use_as_albedo = true
-	leaves.cull_mode = BaseMaterial3D.CULL_DISABLED
-	leaves.roughness = 0.84
+	var leaves := ShaderMaterial.new()
+	leaves.shader = preload("res://player/trail/canopy.gdshader")
 	batch(sprays,foliage(118),leaves)
 	batch(shrubs,foliage(62),leaves)
 	var rock := StandardMaterial3D.new()
@@ -67,7 +68,6 @@ func _ready():
 	scan.free()
 
 func light_ridge():
-	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-43,-62,0)
 	sun.light_color = Color("fff0cf")
 	sun.light_energy = 1.04
@@ -79,7 +79,6 @@ func light_ridge():
 	sky_mat.shader = preload("res://player/trail/ridge.gdshader")
 	sky_mat.set_shader_parameter("mountains",preload("res://player/trail/ridge.jpg"))
 	sky_mat.set_shader_parameter("woodland",preload("res://player/trail/forest.jpg"))
-	var env := Environment.new()
 	env.background_mode = Environment.BG_SKY
 	env.sky = Sky.new()
 	env.sky.sky_material = sky_mat
@@ -99,7 +98,7 @@ func light_ridge():
 func place(x: float,d: float) -> Vector3:
 	var shoulder := smoothstep(1.45,5.5,absf(x))
 	var rise := shoulder*(0.7+sin(d*0.88+x)*0.39+0.7*cos(x*1.6+d*0.4))
-	return Course.slope(Vector2(Course.center(d)+x,d))+Vector3.UP*(rise-0.129)
+	return Course.slope(Vector2(Course.center(d)+x,d))+Vector3.UP*(rise-DEPTH)
 
 func banks():
 	var st := SurfaceTool.new()
@@ -108,7 +107,7 @@ func banks():
 		for col in 65:
 			var x := (col-32)*0.36
 			var d := row*0.36-7
-			st.set_uv(Vector2(x,d)*0.72)
+			st.set_uv(Vector2(x,d)*0.39)
 			st.add_vertex(place(x,d))
 			if col>0 and row>0:
 				var n := row*65+col
@@ -119,7 +118,9 @@ func banks():
 	obj.mesh = st.commit()
 	var earth := StandardMaterial3D.new()
 	earth.albedo_texture = preload("res://player/trail/team/textures/forest_floor_diff_1k.jpg")
-	earth.albedo_color = Color("918577")
+	earth.albedo_color = Color("c0ac93")
+	earth.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	earth.roughness = 0.96
 	earth.cull_mode = BaseMaterial3D.CULL_DISABLED
 	obj.material_override = earth
 	add_child(obj)

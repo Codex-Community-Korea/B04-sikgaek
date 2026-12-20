@@ -17,3 +17,16 @@ static func make_sound() -> AudioStreamWAV:
 		data.encode_s16(i*2, int(clampf(0.55 * tap + grit, -1, 1) * 29000))
 	sound.data = data
 	return sound
+
+static func pulse() -> AudioStreamWAV:
+	var sound := AudioStreamWAV.new()
+	sound.format = AudioStreamWAV.FORMAT_16_BITS
+	sound.mix_rate = 22050
+	var data := PackedByteArray()
+	data.resize(14400)
+	for i in 7200:
+		var t := float(i)/sound.mix_rate
+		var envelope := exp(-absf(t-0.04)*48)+0.54*exp(-absf(t-0.175)*51)
+		data.encode_s16(i*2,int(sin(TAU*79*t)*envelope*26000))
+	sound.data = data
+	return sound

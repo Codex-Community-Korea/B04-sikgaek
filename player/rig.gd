@@ -34,6 +34,9 @@ var arms := []
 var twist := 0.0
 var lean := 0.0
 var flex := 0.0
+var strain := 0.0
+var fall := 0.0
+var sway := 0.0
 
 # Rounded volumes and tapered sleeves keep joint silhouettes continuous.
 func oval(parent, size: Vector3, color, at, layer := 1):
@@ -169,7 +172,8 @@ func pose(pelvis: Vector3, feet: Array[Vector3], facing: Basis, delta: float, sw
 	counter = lerpf(counter,twist/0.19,1.0-exp(-8.0*delta))
 	lean = lerpf(lean,clampf(-tilt*0.71,-0.15,0.15),follow)
 	flex = lerpf(flex,dip,follow)
-	var chest := facing * Basis.from_euler(Vector3(-0.125-flex*0.115-balance*0.065,-twist,lean))
+	var chest := facing * Basis.from_euler(Vector3(-0.125-flex*0.115-balance*0.065-strain*0.11,-twist,lean-sway*0.24))
+	chest *= Basis.from_euler(Vector3(-0.90*absf(fall),0,-0.84*fall))
 	body.global_transform = Transform3D(chest, pelvis)
 	belt.global_transform = Transform3D(facing*Basis(Vector3.UP,pelvic_yaw),pelvis)
 
@@ -198,6 +202,8 @@ func pose_arm(i: int, side: int, chest: Basis, facing: Basis, pelvis: Vector3, l
 	var reach := side*counter
 	var upper := Vector3(side*(0.121+0.054*balance),-0.27,0.018+reach*0.086)
 	var lower := Vector3(side*(0.028+0.044*balance),-0.175+0.061*balance+0.045*reach,-0.212+reach*0.047)
+	upper += Vector3(side*strain*0.18, strain*0.12-side*sway*0.09, strain*0.045)
+	lower += Vector3(side*strain*0.11, strain*0.135-side*sway*0.068, 0)
 	var elbow := shoulder + facing * upper.normalized()*0.30
 	var wrist := elbow + facing * lower.normalized()*0.28
 	var arm = arms[i]
