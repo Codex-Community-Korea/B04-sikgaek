@@ -59,6 +59,9 @@ func run(player):
 	press(KEY_R)
 	await ticks(4)
 	check_view()
+	for mesh in p.rig.body.get_children():
+		check((mesh.layers & p.eyes.cull_mask) == 0, "Torso visible in first person")
+		check(mesh.get_child_count() == 1 and mesh.get_child(0).cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY, "Missing body shadow")
 	var initial = p.feet.duplicate()
 	var shift := InputEventKey.new()
 	shift.keycode = KEY_SHIFT
@@ -76,8 +79,21 @@ func run(player):
 	await ticks(3)
 	for i in 2:
 		press(KEY_SPACE)
-		await ticks(52)
-		check(p.steps == i+1 and p.next == 1-i, "Space alternation")
+		await ticks(2)
+		for frame in 90:
+			if p.phase == p.Phase.READY:
+				break
+			await ticks(1)
+		check(p.phase == p.Phase.READY and p.steps == i+1 and p.next == 1-i, "Space alternation")
+	press(KEY_R)
+	await ticks(4)
+	var long_target: Vector3 = p.feet[1] + Vector3(-0.31,0,-0.74)
+	var cam := get_viewport().get_camera_3d()
+	mouse((cam.unproject_position(long_target)-cam.unproject_position(p.cursor_world))/0.45)
+	await ticks(3)
+	press(KEY_Q)
+	await ticks(68)
+	check(p.steps==1 and p.feet[0].distance_to(long_target)<0.004,"Long stride rejected")
 	press(KEY_R)
 	await ticks(4)
 	for i in 2:
@@ -106,11 +122,13 @@ func run(player):
 			check(p.phase == 0, "Same foot accepted")
 		if i > 0:
 			var before: Vector3 = p.preview.position
-			mouse(Vector2(-1 if i%2 == 0 else 1, 1) * screen_height * 0.025)
+			var camera := get_viewport().get_camera_3d()
+			var desired := before + Vector3(-0.02 if i%2 == 0 else 0.02,0,0.025)
+			mouse((camera.unproject_position(desired)-camera.unproject_position(before))/0.45)
 			await ticks(2)
-			check(before.distance_to(p.preview.position) > 0.01, "Aim did not move")
+			check(desired.distance_to(p.preview.position) < 0.003, "Active camera aim missed")
 		check_view()
-		target = p.rig.marker.global_position - Vector3.UP * 0.004
+		target = p.rig.marker.global_position
 		last_eye = p.eyes.global_position
 		press(code)
 		press(code)
@@ -121,6 +139,9 @@ func run(player):
 		for frame in 90:
 			check(p.feet[1-i%2] == support, "Support slid")
 			check(p.rig.legs[1-i%2][2].global_position.is_equal_approx(support), "Boot slid")
+			for leg in p.rig.legs:
+				for j in 2:
+					check(absf(leg[j].global_basis.y.length()-0.032-p.rig.LINK)<0.0001, "Leg stretched")
 			for limb in p.rig.arms + p.rig.legs:
 				for mesh in limb:
 					check(mesh.global_transform.is_finite(), "Invalid rig transform")
@@ -137,7 +158,7 @@ func run(player):
 		await ticks(8)
 	check(max_delta < 0.05, "Camera jump")
 	press(KEY_Q)
-	await ticks(14)
+	await ticks(21)
 	press(KEY_R)
 	await ticks(5)
 	check(p.steps == 0 and p.feet == initial and count == 10, "Reset failed")

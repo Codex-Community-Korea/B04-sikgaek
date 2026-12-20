@@ -22,6 +22,14 @@ func block(parent, size, color, at, layer := 1):
 	mesh.size = size
 	return part(parent, mesh, color, at, layer)
 
+const LINK := 0.433
+const ANKLE := Vector3(0,0.123,0.045)
+var arm_swing := Vector2.ZERO
+var counter := 0.0
+var balance := 0.0
+var pelvic_yaw := 0.0
+var belt: MeshInstance3D
+var soles := [Vector3.UP,Vector3.UP]
 var arms := []
 var twist := 0.0
 var lean := 0.0
@@ -40,7 +48,7 @@ var gear = preload("res://player/gear.gd").new()
 
 func _ready():
 	add_child(body)
-	gear.loft(body,[[-97,1,1],[-80,167,118],[42,183,126],[123,158,114]],gear.SLATE,0.85,0.02,2)
+	belt = gear.loft(body,[[-97,1,1],[-80,167,118],[42,183,126],[123,158,114]],gear.SLATE,0.85,0.02,2)
 	gear.loft(body,[[18,164,120],[31,188,139],[55,188,141],[72,182,133],[94,189,142],
 		[122,178,127],[173,174,133],[239,184,142],[324,206,150],[410,221,134],
 		[461,212,118],[489,162,100],[510,96,95],[520,1,1]],gear.SHELL,0.85,0.05,2)
@@ -90,8 +98,19 @@ func _ready():
 		arms.append([upper,sleeve,gear.hand(self,side),
 			oval(self,Vector3.ONE*0.13,"97401f",Vector3.ZERO),
 			oval(self,Vector3.ONE*0.082,"222828",Vector3.ZERO)])
+	# Camera culling also removes shadow casters. Use the same mesh/transform
+	# on the visible layer for shadows only, including in observer views.
+	for piece in body.get_children():
+		if piece is MeshInstance3D and piece.layers == 2:
+			var shadow := MeshInstance3D.new()
+			shadow.mesh = piece.mesh
+			shadow.layers = 1
+			shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+			piece.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			piece.add_child(shadow)
 	add_child(marker)
 	marker.mesh = PlaneMesh.new()
+	marker.mesh.center_offset = Vector3.UP * 0.004
 	marker.mesh.size = Vector2(0.42,0.49)
 	marker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var mat := ShaderMaterial.new()
@@ -100,6 +119,11 @@ func _ready():
 	marker.hide()
 
 func reset_pose():
+	pelvic_yaw = 0.0
+	counter = 0.0
+	balance = 0.0
+	soles = [Vector3.UP,Vector3.UP]
+	arm_swing = Vector2.ZERO
 	twist = 0.0
 	flex = 0.0
 	lean = 0.0
@@ -115,7 +139,7 @@ func show_target(hit, facing, valid, foot):
 	marker.material_override.set_shader_parameter("fade", 1.0)
 	marker.visible = not hit.is_empty() and hit.supported
 	if marker.visible:
-		marker.global_transform = Transform3D(facing, hit.position + hit.normal * 0.004)
+		marker.global_transform = Transform3D(Basis(Quaternion(Vector3.UP,hit.normal))*facing, hit.position)
 		marker.material_override.set_shader_parameter("valid", valid)
 		marker.material_override.set_shader_parameter("side", -1.0 if foot == 0 else 1.0)
 
@@ -125,44 +149,60 @@ func segment(node, a: Vector3, b: Vector3, right: Vector3):
 	var basis := Basis(axis.cross(forward), axis, forward)
 	node.global_transform = Transform3D(basis.scaled_local(Vector3(1,a.distance_to(b)+0.032,1)), (a+b)*0.5)
 
+func hip_offset(i: int) -> Vector3:
+	return Basis(Vector3.UP,pelvic_yaw)*Vector3((i*2-1)*0.105,0,0)
+
+# Vertical reach limit for a planted sole. Keep a little knee flex at full reach.
+func max_hip_y(center: Vector3, foot: Vector3, i: int, facing: Basis) -> float:
+	var d := facing.inverse() * (foot-center) + ANKLE - hip_offset(i)
+	return foot.y + ANKLE.y + sqrt(maxf(0.0, (2*LINK-0.004)**2 - d.x*d.x - d.z*d.z))
+
 func pose(pelvis: Vector3, feet: Array[Vector3], facing: Basis, delta: float, swing: Vector2, dip: float):
 	var stride := clampf((feet[0]-feet[1]).dot(facing.z)*2.1,-1,1)
 	var tilt := (pelvis-(feet[0]+feet[1])*0.5).dot(facing.x)
-	var follow := 1.0-exp(-11.0*delta)
-	twist = lerpf(twist, stride*0.145, follow)
-	lean = lerpf(lean,-tilt*0.52, follow)
+	var follow := 1.0-exp(-10.0*delta)
+	var airborne := sin(PI*maxf(swing.x,swing.y))
+	var span := feet[0].distance_to(feet[1])
+	pelvic_yaw = lerpf(pelvic_yaw,stride*0.13,1.0-exp(-15.0*delta))
+	balance = lerpf(balance,airborne + 0.42*dip + maxf(0,span-0.55),follow)
+	twist = lerpf(twist, stride*0.19, follow)
+	counter = lerpf(counter,twist/0.19,1.0-exp(-8.0*delta))
+	lean = lerpf(lean,clampf(-tilt*0.71,-0.15,0.15),follow)
 	flex = lerpf(flex,dip,follow)
-	var chest := facing * Basis.from_euler(Vector3(-0.13-flex*0.085,-twist,lean))
+	var chest := facing * Basis.from_euler(Vector3(-0.125-flex*0.115-balance*0.065,-twist,lean))
 	body.global_transform = Transform3D(chest, pelvis)
-	var hips := facing * Basis(Vector3.UP, stride*0.135)
+	belt.global_transform = Transform3D(facing*Basis(Vector3.UP,pelvic_yaw),pelvis)
+
 	for i in 2:
 		var side := i*2-1
-		var hip := pelvis + hips.x * side * 0.105
+		var hip := pelvis + facing * hip_offset(i)
 		var t := swing[i]
 		var lift := sin(PI*t)
 		var pitch := -0.23*sin(TAU*t)*lift
-		var shoe := facing * Basis(Vector3.RIGHT,pitch)
+		var shoe := Basis(Quaternion(Vector3.UP,soles[i])) * facing * Basis(Vector3.RIGHT,pitch)
 		legs[i][2].global_transform = Transform3D(shoe,feet[i])
-		var ankle := feet[i] + shoe * Vector3(0,0.123,0.045)
+		var ankle := feet[i] + shoe * ANKLE
 		var axis := (ankle-hip).normalized()
 		var bend := (-facing.z + facing.x*side*0.09).slide(axis).normalized()
-		# Smooth the transition into extension near the visual reach limit.
-		var h2 := 0.405 ** 2 - hip.distance_squared_to(ankle)*0.25
-		var height := sqrt(0.5*(h2+sqrt(h2*h2+0.000018))+0.0005)
+		var height := sqrt(maxf(0.0, LINK*LINK - hip.distance_squared_to(ankle)*0.25))
 		var knee := (hip+ankle)*0.5 + bend * height
 		segment(legs[i][0], hip, knee, facing.x)
 		segment(legs[i][1], knee, ankle, facing.x)
 		legs[i][3].global_position = knee
-		pose_arm(i,side,chest,facing,pelvis,lift)
+		arm_swing[i] = lerpf(arm_swing[i], lift*lift, follow)
+		pose_arm(i,side,chest,facing,pelvis,arm_swing[i])
 
 func pose_arm(i: int, side: int, chest: Basis, facing: Basis, pelvis: Vector3, lift: float):
 	var shoulder := pelvis + chest * Vector3(side*0.195,0.428,0)
-	var reach := side*twist
-	var elbow := shoulder + facing * Vector3(side*(0.136+0.042*lift),-0.265,0.045+reach*0.22)
-	var wrist := elbow + facing * Vector3(side*(0.036+0.03*flex),-0.187+0.045*lift,-0.203+reach*0.18)
+	# Shoulder leads, wrist trails. Swing the opposite arm with the advancing foot.
+	var reach := side*counter
+	var upper := Vector3(side*(0.121+0.054*balance),-0.27,0.018+reach*0.086)
+	var lower := Vector3(side*(0.028+0.044*balance),-0.175+0.061*balance+0.045*reach,-0.212+reach*0.047)
+	var elbow := shoulder + facing * upper.normalized()*0.30
+	var wrist := elbow + facing * lower.normalized()*0.28
 	var arm = arms[i]
 	segment(arm[0],shoulder,elbow,facing.x)
 	segment(arm[1],elbow,wrist,facing.x)
-	arm[2].global_transform = Transform3D(facing*Basis.from_euler(Vector3(-0.62+lift*0.16,side*0.29,side*0.5)),wrist)
+	arm[2].global_transform = Transform3D(facing*Basis.from_euler(Vector3(-0.62+lift*0.21+reach*0.13,side*(0.29-0.18*balance),side*(0.5-0.24*balance))),wrist)
 	arm[3].global_position = elbow
 	arm[4].global_position = wrist

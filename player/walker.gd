@@ -2,14 +2,16 @@ extends Node3D
 
 signal foot_landed(foot: int, position: Vector3, normal: Vector3, supported: bool)
 
+const STANDING_HEIGHT := 0.967
+
 enum Phase { READY, LOAD, SWING, TRANSFER }
 @export_flags_3d_physics var ground_mask := 1
 @export var swing_seconds := 0.36
 @export var transfer_seconds := 0.29
 @export var compression := 0.047
 @export_group("First person")
-@export_range(55.0, 85.0) var look_down_degrees := 76.0
-@export_range(0.15, 0.5) var eye_forward := 0.37
+@export_range(55.0, 85.0) var look_down_degrees := 78.0
+@export_range(0.15, 0.5) var eye_forward := 0.445
 @export_range(5.0, 24.0) var camera_response := 12.0
 @export_range(0.0, 1.0) var impact_follow := 0.38
 @export_range(0.0, 1.0) var lateral_follow := 0.55
@@ -28,10 +30,18 @@ var moving := 0
 var elapsed := 0.0
 var steps := 0
 var aim := Vector2.ZERO
+var last_aim := Vector2.ZERO
+var cursor_world := Vector3.ZERO
+var need_target := true
+var floor_height := 0.0
+var start_floor := 0.0
+var impact_count := 0
 var pending := 0
 var precise := false
 var locked: Dictionary = {}
 var start_body: Vector3
+var end_body: Vector3
+var long_stride := false
 var facing: Basis
 var spawn: Transform3D
 var initialized := false
@@ -47,6 +57,9 @@ func reset():
 	phase = Phase.READY
 	next = -1
 	steps = 0
+	impact_count = 0
+	need_target = true
+	last_aim = Vector2.ZERO
 	aim = Vector2.ZERO
 	preview = {}
 	locked = {}
@@ -64,7 +77,8 @@ func _initialize():
 	contacts = [sample_ground(spawn * Vector3(-0.15, 0, 0)),
 		sample_ground(spawn * Vector3(0.15, 0, 0))]
 	feet = [contacts[0].position, contacts[1].position]
-	pelvis = spawn.origin + Vector3.UP * 0.91
+	floor_height = feet[0].y
+	pelvis = spawn.origin + Vector3.UP * STANDING_HEIGHT
 	eyes.global_transform = Transform3D(facing * Basis(Vector3.RIGHT, deg_to_rad(-look_down_degrees)),
 		_eye_target())
 	initialized = contacts[0].supported and contacts[1].supported
@@ -74,7 +88,7 @@ func _eye_target() -> Vector3:
 	var mid: Vector3 = (contacts[0].position + contacts[1].position) * 0.5
 	var weight := facing.inverse() * (pelvis - mid)
 	weight.x *= lateral_follow
-	weight.y = 1.60 + (weight.y - 0.91) * impact_follow
+	weight.y = floor_height + 1.60 + (pelvis.y - floor_height - STANDING_HEIGHT) * impact_follow - mid.y
 	weight.z -= eye_forward
 	return mid + facing * weight
 
@@ -105,19 +119,52 @@ func can_step(i: int, hit: Dictionary) -> bool:
 		return false
 	var offset: Vector3 = facing.inverse() * (hit.position - feet[1-i])
 	var width := offset.x * (-1 if i == 0 else 1)
-	return width >= 0.14 and width <= 0.42 and abs(offset.y) < 0.025 \
-		and offset.z <= -0.06 and offset.length() <= 0.64 and hit.normal.y > 0.995
+	if absf(offset.y) > 0.005 and (absf(offset.y + 0.15) > 0.005 or offset.z < -0.405):
+		return false
+	return width >= 0.14 and width <= 0.49 \
+		and offset.z <= -0.06 and offset.length() <= 0.84 and hit.normal.y > 0.995
+
+func ray_contact(camera: Camera3D, pixel: Vector2) -> Dictionary:
+	var origin := camera.project_ray_origin(pixel)
+	var end := origin + camera.project_ray_normal(pixel)*12.0
+	var query := PhysicsRayQueryParameters3D.create(origin,end,ground_mask)
+	var hit := get_world_3d().direct_space_state.intersect_ray(query)
+	if hit.is_empty():
+		return {"position": end, "normal": Vector3.ZERO, "supported": false}
+	var point: Vector3 = hit.position
+	var valid: bool = hit.normal.y >= 0.995
+	if valid:
+		# Heel, toe and both outer edges must be coplanar with the centre.
+		for offset in [Vector3(0,0,-0.145), Vector3(0,0,0.145),
+				Vector3(0.058,0,0), Vector3(-0.058,0,0)]:
+			var sample := sample_ground(point + facing*offset)
+			if not sample.supported or sample.normal.y < 0.995 or absf(sample.position.y-point.y)>0.004:
+				valid = false
+				break
+	return {"position": point, "normal": hit.normal, "supported": valid}
 
 func _aim():
-	# Relative mouse movement on the first-person image plane, even in spectator view.
+	# Reproject the last world hit only when the mouse moves. Cutting cameras
+	# cannot replace a preview, even while the eyes settle after a transfer.
+	if not need_target and aim == last_aim:
+		return
+	var camera := get_viewport().get_camera_3d()
+	if not camera:
+		return
 	var size := get_viewport().get_visible_rect().size
-	var support := spawn.origin if next == -1 else feet[1-next]
-	var lateral := 0.0 if next == -1 else (-0.24 if next == 0 else 0.24)
-	var center := eyes.unproject_position(support + facing * Vector3(lateral, 0, -0.43))
-	var pixel := center + aim * size.y
-	var ray := eyes.project_ray_normal(pixel)
-	var point = Plane(Vector3.UP, support.y).intersects_ray(eyes.global_position, ray)
-	preview = sample_ground(point) if point != null else {}
+	if need_target:
+		var support := spawn.origin if next == -1 else feet[1-next]
+		var lateral := 0.0 if next == -1 else (-0.24 if next == 0 else 0.24)
+		var hint := support + facing * Vector3(lateral,0,-0.43)
+		var below := sample_ground(hint)
+		if below.supported and below.position.y < support.y - 0.1:
+			hint = support + facing * Vector3(lateral,-0.15,-0.36)
+		cursor_world = hint
+		need_target = false
+	var pixel := camera.unproject_position(cursor_world) + (aim-last_aim)*size.y
+	last_aim = aim
+	preview = ray_contact(camera,pixel)
+	cursor_world = preview.position
 	var valid := can_step(0, preview) or can_step(1, preview)
 	rig.show_target(preview, facing, valid, next)
 
@@ -139,31 +186,69 @@ func _physics_process(delta):
 	var swing := Vector2.ZERO
 	if phase == Phase.SWING:
 		swing[moving] = elapsed / swing_seconds
-	var dip := sin(PI * pow(elapsed / transfer_seconds, 0.72)) if phase == Phase.TRANSFER else 0.0
+	var dip := _absorption(elapsed / transfer_seconds) if phase == Phase.TRANSFER else 0.0
 	rig.pose(pelvis, feet, facing, delta, swing, dip)
 	if phase == Phase.READY:
 		_aim()
+
+func _stance(center: Vector3, height: float, include_target: bool) -> Vector3:
+	center.y = height
+	for i in 2:
+		center.y = minf(center.y, rig.max_hip_y(center, feet[i], i, facing))
+	if include_target:
+		center.y = minf(center.y, rig.max_hip_y(center, locked.position, moving, facing))
+	return center
+
+func _use_long_stride(support: Vector3) -> bool:
+	return support.distance_to(locked.position)>0.56
 
 func _begin(state: Phase):
 	phase = state
 	elapsed = 0
 	start_body = pelvis
+	var support := feet[1-moving]
+	if state == Phase.LOAD:
+		long_stride = _use_long_stride(support)
+		var center := feet[moving].lerp(support,0.84)
+		if long_stride:
+			center = feet[moving].lerp(support,0.70)
+		if locked.position.y < support.y - 0.1:
+			# Lean over the planted toe, keeping the hip within both leg lengths.
+			center -= facing.z*0.096
+		end_body = _stance(center,support.y+0.90,not long_stride)
+	elif state == Phase.SWING and long_stride:
+		end_body = support.lerp(locked.position,0.43)
+		end_body.y = support.y+0.88
+	elif state == Phase.TRANSFER:
+		start_floor = floor_height
+		end_body = _stance(support.lerp(feet[moving],0.61 if long_stride else 0.72),feet[moving].y+0.93,false)
+
+func _absorption(t: float) -> float:
+	return smoothstep(0.0,0.32,t) * (1.0-smoothstep(0.32,1.0,t))
 
 func _advance(delta: float):
 	elapsed += delta
-	var support := feet[1-moving]
 	match phase:
 		Phase.LOAD:
-			var t := minf(elapsed / 0.11, 1)
-			var center := feet[moving].lerp(support, 0.76)
-			pelvis = start_body.lerp(center + Vector3.UP * 0.90, smoothstep(0, 1, t))
+			var duration := 0.28 if absf(start_body.y-end_body.y)>0.06 else 0.12
+			var t := minf(elapsed / duration, 1)
+			pelvis = start_body.lerp(end_body, smoothstep(0, 1, t))
 			if t >= 1:
 				contacts[moving].supported = false
 				_begin(Phase.SWING)
 		Phase.SWING:
 			var t := minf(elapsed / swing_seconds, 1)
-			feet[moving] = contacts[moving].position.lerp(locked.position, smoothstep(0, 1, t))
-			feet[moving].y += 0.12 * sin(PI * t) * (1.0 + 0.16 * cos(PI*t))
+			var origin: Vector3 = contacts[moving].position
+			if origin.y - locked.position.y > 0.1:
+				# Finish horizontal travel before lowering the heel below the lip.
+				feet[moving] = origin.lerp(locked.position,smoothstep(0,0.72,t))
+				feet[moving].y = lerpf(origin.y,locked.position.y,smoothstep(0.68,1.0,t))
+			else:
+				feet[moving] = origin.lerp(locked.position, smoothstep(0, 1, t))
+			feet[moving].y += 0.105 * sin(PI*t)**2
+			if long_stride:
+				var center := start_body.lerp(end_body,smoothstep(0.20,1,t))
+				pelvis = _stance(center,center.y,false)
 			if t >= 1:
 				feet[moving] = locked.position
 				contacts[moving] = locked.duplicate()
@@ -173,12 +258,15 @@ func _advance(delta: float):
 				_begin(Phase.TRANSFER)
 				impact.global_position = locked.position
 				impact.play()
+				impact_count += 1
 				foot_landed.emit(moving, locked.position, locked.normal, locked.supported)
 		Phase.TRANSFER:
 			var t := minf(elapsed / transfer_seconds, 1)
-			var center := support.lerp(feet[moving], 0.76)
-			pelvis = start_body.lerp(center + Vector3.UP * 0.91, smoothstep(0, 1, t))
-			pelvis.y -= compression * sin(PI * pow(t, 0.72))
+			pelvis = start_body.lerp(end_body, smoothstep(0, 1, t))
+			floor_height = lerpf(start_floor,feet[moving].y,smoothstep(0,1,t))
+			pelvis.y -= compression * _absorption(t)
 			if t >= 1:
 				aim = Vector2.ZERO
+				last_aim = Vector2.ZERO
+				need_target = true
 				_begin(Phase.READY)

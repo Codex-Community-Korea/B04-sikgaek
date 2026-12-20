@@ -1,5 +1,6 @@
 extends Node3D
 
+@export var step_down := false
 @onready var player = $Player
 
 func _ready():
@@ -17,6 +18,14 @@ func _ready():
 	env.ambient_light_energy = 0.43
 	player.eyes.environment = env
 	$Side.environment = env
+	$Rear.environment = env
+	if "--rear" in OS.get_cmdline_user_args():
+		$Rear.make_current()
+	if step_down:
+		player.rig.block($Ground,$Ground/CollisionShape3D.shape.size,"7c7967",Vector3.ZERO)
+		player.rig.block($Lower,$Lower/CollisionShape3D.shape.size,"476360",Vector3.ZERO)
+		player.rig.block($Wall,$Wall/CollisionShape3D.shape.size,"995a40",Vector3.ZERO)
+		return
 	var floor_size: Vector3 = $Ground/CollisionShape3D.shape.size
 	var rig = player.rig
 	rig.block($Ground, floor_size, "455956", Vector3.ZERO)
@@ -39,7 +48,7 @@ func verify():
 	if has_node("Check"):
 		return
 	$HUD/Result.text = "Running input checks..."
-	var test = preload("res://player/tests/check_walk.gd").new()
+	var test = preload("res://player/tests/check_step.gd").new() if step_down else preload("res://player/tests/check_walk.gd").new()
 	test.name = "Check"
 	add_child(test)
 	test.run(player)
@@ -53,6 +62,11 @@ func _input(event):
 			KEY_T:
 				call_deferred("verify")
 			KEY_V:
+				if $Rear.current:
+					player.eyes.make_current()
+				else:
+					$Rear.make_current()
+			KEY_B:
 				if $Side.current:
 					player.eyes.make_current()
 				else:
@@ -60,12 +74,19 @@ func _input(event):
 			KEY_ESCAPE:
 				Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED else Input.MOUSE_MODE_CAPTURED
 
+func _physics_process(_delta):
+	# Parent runs before the player. Set both observer cameras before the
+	# first aim ray, including the first physics tick after a restart.
+	var center: Vector3 = player.pelvis if player.initialized else player.spawn.origin + Vector3.UP*player.STANDING_HEIGHT
+	center += Vector3(0,0,-0.15)
+	$Side.global_position = center + Vector3(3.0,0.52,0.74)
+	$Side.look_at(center)
+	$Rear.global_position = center + Vector3(2.42,1.44,1.16)
+	$Rear.look_at(center - Vector3.UP*0.07)
+
 func _process(_delta):
 	if not player.initialized:
 		return
-	var center: Vector3 = player.pelvis + Vector3(0,0,-0.15)
-	$Side.global_position = center + Vector3(3.0,0.52,0.74)
-	$Side.look_at(center)
 	var hint := "Q / E"
 	if player.phase != player.Phase.READY:
 		hint = ["", "LOAD", "SWING", "TRANSFER"][player.phase]
@@ -75,4 +96,4 @@ func _process(_delta):
 		hint = "E   RIGHT"
 	elif not player.can_step(0, player.preview) and not player.can_step(1, player.preview):
 		hint = "OUT OF REACH"
-	$HUD/Hint.text = "FLAT WALK    /    %02d    ·    %s\nQ  Left    E  Right    Space  Step    Shift  Fine aim\nV  View    R  Reset    T  Test    Esc  Mouse" % [player.steps,hint]
+	$HUD/Hint.text = "%s    /    %02d    ·    %s\nQ  Left    E  Right    Space  Step    Shift  Fine aim\nV  Rear    B  Side    R  Reset    T  Test    Esc  Mouse" % ["STEP  15 cm" if step_down else "FLAT WALK",player.steps,hint]

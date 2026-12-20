@@ -1,0 +1,64 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://player/Player.tscn" id="1"]
+[ext_resource type="Script" path="res://player/tests/lab.gd" id="2"]
+
+[sub_resource type="BoxShape3D" id="Floor"]
+size = Vector3(1.8, 0.30, 1.6)
+
+[sub_resource type="BoxShape3D" id="Lower"]
+size = Vector3(1.8, 0.15, 1.65)
+
+[sub_resource type="BoxShape3D" id="Wall"]
+size = Vector3(0.12, 0.52, 0.55)
+
+[node name="StepDownTest" type="Node3D"]
+script = ExtResource("2")
+step_down = true
+
+[node name="Player" parent="." instance=ExtResource("1")]
+
+[node name="Rear" type="Camera3D" parent="."]
+fov = 47.0
+
+[node name="Side" type="Camera3D" parent="."]
+fov = 43.0
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+rotation_degrees = Vector3(-48,-36,0)
+shadow_enabled = true
+directional_shadow_max_distance = 20.0
+light_energy = 0.86
+
+[node name="Ground" type="StaticBody3D" parent="."]
+position = Vector3(0,-0.15,0.62)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Ground"]
+shape = SubResource("Floor")
+
+[node name="Lower" type="StaticBody3D" parent="."]
+position = Vector3(0,-0.225,-1.005)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Lower"]
+shape = SubResource("Lower")
+
+[node name="Wall" type="StaticBody3D" parent="."]
+position = Vector3(-0.54,0.11,-0.55)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Wall"]
+shape = SubResource("Wall")
+
+[node name="HUD" type="CanvasLayer" parent="."]
+
+[node name="Hint" type="Label" parent="HUD"]
+offset_left = 24.0
+offset_top = 20.0
+theme_override_colors/font_outline_color = Color(0.05,0.09,0.11,0.8)
+theme_override_constants/outline_size = 6
+theme_override_font_sizes/font_size = 18
+
+[node name="Result" type="Label" parent="HUD"]
+offset_left = 24.0
+offset_top = 103.0
+theme_override_colors/font_outline_color = Color(0.05,0.09,0.11,0.8)
+theme_override_constants/outline_size = 5
