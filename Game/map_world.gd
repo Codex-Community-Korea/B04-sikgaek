@@ -13,6 +13,7 @@ var ridge_material: ShaderMaterial
 var deer = Node3D.new()
 var water_deer_visual = preload("res://visual/water_deer_visual.gd").new()
 var rain = CPUParticles3D.new()
+var rain_surface := StandardMaterial3D.new()
 var crossing = -1
 var elapsed = 0.0
 
@@ -113,6 +114,7 @@ func build_scenery():
 	preload("res://visual/understory_patches.gd").compose(verge)
 	preload("res://visual/hillside_gallery.gd").compose(verge,path)
 	preload("res://visual/finish_outlook.gd").compose(verge,path)
+	preload("res://visual/stage_landmarks.gd").compose(verge,path)
 	preload("res://visual/scanned_moss.gd").place_scan_subset(verge,path)
 	var signatures := preload("res://visual/stage_signatures.gd").new()
 	signatures.name = "StageSignatures"
@@ -152,10 +154,9 @@ func build_scenery():
 	rain.particle_flag_align_y = true
 	var drop = BoxMesh.new()
 	drop.size = Vector3(0.006,0.24,0.006)
-	var water = StandardMaterial3D.new()
-	water.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	water.albedo_color = Color(0.75,0.9,1,0.58)
-	drop.material = water
+	rain_surface.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	rain_surface.albedo_color = Color(0.75,0.9,1,0.58)
+	drop.material = rain_surface
 	rain.mesh = drop
 	rain.emitting = false
 	add_child(rain)
@@ -181,17 +182,21 @@ func update_events(delta, previous, focus):
 	var storm = distance_m >= Course.STORM
 	var blend = smoothstep(Course.STORM-2.25,Course.STORM+2.0,distance_m)
 	var veil := smoothstep(Course.STORM-1.95,Course.STORM+2.7,distance_m)
-	sky.background_color = Color("657e84").lerp(Color("526675"),blend)
+	# Last stair landing opens a weather window; already wet stones stay wet.
+	var opening := smoothstep(Course.STAIRS+2.15,Course.FINISH-1.45,distance_m)
+	var cover: float = blend*(1.0-0.73*opening)
+	sky.background_color = Color("657e84").lerp(Color("526675"),cover)
 	sky.fog_light_color = sky.background_color
-	sky.fog_depth_begin = lerpf(13.0,8.0,veil)
-	sky.fog_depth_end = lerpf(115.0,39.0,veil)-7.0*wind_depth_accent*veil
-	sky.fog_density = lerpf(0.40,0.78,veil)
-	ridge_material.set_shader_parameter("storm",blend)
-	light.light_energy = lerpf(1.12,0.49,blend)
-	light.light_color = Color("ffdbac").lerp(Color("bac9db"),blend)
+	sky.fog_depth_begin = lerpf(13.0,8.0,veil)+2.6*opening
+	sky.fog_depth_end = lerpf(115.0,39.0,veil)-7.0*wind_depth_accent*veil+43.0*opening
+	sky.fog_density = lerpf(0.40,0.78,veil)-0.22*opening
+	ridge_material.set_shader_parameter("storm",cover)
+	light.light_energy = lerpf(1.12,0.49,blend)+opening*0.31
+	light.light_color = Color("ffdbac").lerp(Color("bac9db"),cover)
 	sky.ambient_light_energy = lerpf(0.37,0.32,blend)
 	sky.ambient_light_color = Color("b5c9dc").lerp(Color("d1dbdd"),blend)
 	rain.emitting = storm
 	rain.visible = storm
+	rain_surface.albedo_color = Color(0.75,0.9,1.0,lerpf(0.58,0.13,opening))
 	rain.position = focus+Vector3(-1.5,4,-2)
 	rain.direction = Vector3(-0.15+0.065*sin(time*0.9),-1,0.035).normalized()

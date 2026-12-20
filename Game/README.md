@@ -108,3 +108,19 @@ Godot에서 `project.godot`을 열고 **F5**로 시작한다. 플레이 화면 �
 - [국립공원공단 지리산 백무동~장터목 구간](https://www.knps.or.kr/front/portal/visit/visitCourseGuide.do?parkId=120100&vcursId=120100V013): 돌길에서 돌·목재 계단으로 연결되는 실제 산길 참고.
 
 이 자료들은 구도와 지형 설계 참고용이며, 영상·이미지·게임 에셋은 가져오지 않았다.
+
+## 실제 완주 화면 연결 (UI 담당자)
+
+`MountainTrail.tscn`의 완주를 기준으로 연결한다. 팀 브랜치 `ui/sign.tscn`의 `start_requested`와 `return_to_menu()`는 시작/복귀 메뉴용이며, `ui/showcase.tscn`은 검수 전용이다. 완주 후 현재 시점을 약 1.65초 유지하고 `run_finished(summary)`를 한 번만 보낸다. 외부 UI가 없으면 게임의 기본 결과 화면을 그대로 쓴다.
+
+```gdscript
+# 팀 결과 화면을 사용할 때만, 첫 런을 시작하기 전에 연결.
+trail.use_custom_ending_ui()
+trail.run_finished.connect(result_panel.show_run)
+retry_button.pressed.connect(func():
+    result_panel.hide()
+    trail.request_restart()
+)
+```
+
+`show_run(summary: Dictionary)`는 `elapsed_seconds`(초), `distance_m`(m), `steps`, `falls`, `wildlife_contacts`, `hikers_passed`를 읽으면 된다. 화면이 늦게 붙는 경우 `trail.get_run_summary()`가 복사본을 반환하고, 빈 사전이면 아직 기록이 없다. `debug_stage=true`는 F7 단계 이동 등 테스트 기록이므로 화면에 테스트 표시만 하고 점수·순위에 반영하거나 저장하지 않는다. 기본 빌드에는 영구 기록 저장이 없다.

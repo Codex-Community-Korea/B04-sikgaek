@@ -2,6 +2,17 @@ extends "res://map_world.gd"
 
 var started := -1.0
 var finish := -1.0
+signal run_finished(summary: Dictionary)
+signal restart_requested
+const ENDING_PAUSE_S := 1.65
+var _ending_summary: Dictionary = {}
+var _ending_wait := 0.0
+var _ending_announced := false
+var _ending_custom_ui := false
+var _ending_mouse_released := false
+var _ending_falls := 0
+var _ending_last_stumble := false
+var _ending_started_distance := 0.0
 var intro := 0.0
 var cursor := Control.new()
 var flash := 0.0
@@ -258,8 +269,86 @@ func _input(event):
 				opening_feedback = 0.0
 				slip_path.clear()
 				gameplay_camera().make_current()
+				clear_run_ending(true)
 				started = -1.0
 				finish = -1.0
+				restart_requested.emit()
+
+# Connect before play; late UI bindings can also read get_run_summary().
+func use_custom_ending_ui() -> void:
+	_ending_custom_ui = true
+	if _ending_announced:
+		show_ending_cursor()
+
+func get_run_summary() -> Dictionary:
+	return _ending_summary.duplicate(true)
+
+# Use for a UI button. Normal R retains the walker's existing reset input.
+func request_restart() -> void:
+	if tour.active:
+		toggle_tour()
+	player.reset()
+	rear_monitor.reset()
+	stage_hazards.clear()
+	courtesy.reset()
+	clear_run_ending(true)
+	camera_blend = 0.0
+	skid_roll = 0.0
+	slip_linger = 0.0
+	opening_feedback = 0.0
+	slip_path.clear()
+	gameplay_camera().make_current()
+	started = -1.0
+	finish = -1.0
+	restart_requested.emit()
+
+func clear_run_ending(reset_falls: bool) -> void:
+	_ending_summary = {}
+	_ending_wait = 0.0
+	_ending_announced = false
+	if _ending_mouse_released and DisplayServer.get_name() != "headless":
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	_ending_mouse_released = false
+	if reset_falls:
+		_ending_falls = 0
+		_ending_last_stumble = false
+		_ending_started_distance = 0.0
+
+func show_ending_cursor() -> void:
+	if _ending_custom_ui and DisplayServer.get_name() != "headless":
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		_ending_mouse_released = true
+
+func update_run_ending(delta: float) -> void:
+	if not player.complete:
+		if not _ending_summary.is_empty():
+			# F7 staging or any external walker reset invalidates a prior result.
+			clear_run_ending(true)
+		if player.stumble and not _ending_last_stumble:
+			_ending_falls += 1
+		_ending_last_stumble = player.stumble
+		return
+	if _ending_summary.is_empty():
+		finish = time
+		player.rig.marker.hide()
+		_ending_summary = {
+			"distance_m": float(Course.FINISH),
+			"elapsed_seconds": maxf(0.0,finish-started) if started>=0.0 else 0.0,
+			"steps": int(player.steps),
+			"falls": _ending_falls,
+			"wildlife_contacts": int(stage_hazards.wildlife_contacts),
+			"hikers_passed": int(courtesy.passed_count),
+			"stable_camera": bool(player.stable_camera),
+			"started_distance_m": _ending_started_distance,
+			"debug_stage": _ending_started_distance>6.0 or "--verify" in OS.get_cmdline_user_args()
+		}
+	# Keep the actual current view; no automatic pan, shake, or movement.
+	if not _ending_announced:
+		_ending_wait += delta
+		if _ending_wait>=ENDING_PAUSE_S:
+			_ending_announced = true
+			show_ending_cursor()
+			run_finished.emit(get_run_summary())
 
 func set_automatic_rear(enabled: bool) -> void:
 	automatic_rear=enabled
@@ -410,8 +499,9 @@ func _physics_process(delta):
 		return
 	var previous = distance_m
 	distance_m = clampf(-player.pelvis.z,0,Course.FINISH)
-	update_events(stage_hazards.crossing_time(delta,self),previous,player.pelvis)
-	stage_hazards.tick(delta,previous,self)
+	if not player.complete:
+		update_events(stage_hazards.crossing_time(delta,self),previous,player.pelvis)
+		stage_hazards.tick(delta,previous,self)
 	if distance_m<0.1 and previous>2.0:
 		courtesy.reset()
 	courtesy.tick(delta,player,distance_m)
@@ -430,8 +520,8 @@ func _physics_process(delta):
 	update_cinematic(delta)
 	if started < 0 and (player.phase != 0 or player.holding):
 		started = time
-	if player.complete and finish < 0:
-		finish = time
+		_ending_started_distance = distance_m
+	update_run_ending(delta)
 	var action := "Q 왼발 / E 오른발"
 	if player.skid!=0:
 		action = ""
@@ -458,7 +548,12 @@ func _physics_process(delta):
 	if player.looking or intro>0:
 		$HUD/Hint.text = ""
 	if player.complete:
-		$HUD/Hint.text = "하산 완료    /    %.1f초    ·    %d걸음      R  다시 걷기" % [finish-started,player.steps]
+		if _ending_custom_ui:
+			$HUD/Hint.text = ""
+		elif not _ending_announced:
+			$HUD/Hint.text = ""
+		else:
+			$HUD/Hint.text = "하산 완료\n%.1f초   ·   %d걸음\nR  다시 걷기" % [_ending_summary.elapsed_seconds,_ending_summary.steps]
 
 func opening_tip() -> String:
 	if player.stumble:
@@ -489,6 +584,8 @@ func verify():
 	failures += await verify_saved_cursor()
 	failures += verify_rear_roll()
 	var continuous := "--flow" in OS.get_cmdline_user_args()
+	var ending_calls: Array[Dictionary] = []
+	run_finished.connect(func(data: Dictionary): ending_calls.append(data))
 	var longest := 0.0
 	var max_link := 0.0
 	var max_hand := 0.0
@@ -576,13 +673,25 @@ func verify():
 		failures+=1
 	print("Trail ",path.stones.size()," rocks / ",player.steps," steps / max span ",longest," / failures ",failures," seconds ",finish-started)
 	print("Longest leg link ",max_link," hand separation ",max_hand," eye step ",max_eye)
+	var result := get_run_summary()
+	if result.get("steps",-1)!=path.steps.size() or not is_equal_approx(float(result.get("distance_m",-1.0)),Course.FINISH) or not ending_calls.is_empty():
+		failures += 1
+	for tick in 142:
+		await get_tree().physics_frame
+	if ending_calls.size()!=1 or get_run_summary()!=result or not $HUD/Hint.text.begins_with("하산 완료"):
+		failures += 1
+	if not ending_calls.is_empty():
+		ending_calls[0]["steps"] = -5
+	if get_run_summary()!=result:
+		failures += 1
+	print("Ending result ",result,"; one signal ",ending_calls.size())
 	var restart := InputEventKey.new()
 	restart.physical_keycode = KEY_R
 	restart.pressed = true
 	get_viewport().push_input(restart)
 	for tick in 24:
 		await get_tree().physics_frame
-	if player.complete or player.steps!=0 or player.next!=1 or player.impact_count!=0 or started!=-1.0:
+	if player.complete or player.steps!=0 or player.next!=1 or player.impact_count!=0 or started!=-1.0 or not get_run_summary().is_empty():
 		failures+=1
 	print("After restart: ",failures," failures")
 	get_tree().quit(1 if failures else 0)

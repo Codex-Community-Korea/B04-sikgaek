@@ -55,6 +55,7 @@ var brace_pulse := 0.0
 var brush_lift := 0.0
 var brush_answer := 0.0
 var brush_side := 0.0
+var storm_brace := 0.0
 var balance_arms := 0.0
 var balance_wrists := 0.0
 var balance_side := 0.0
@@ -159,6 +160,7 @@ func reset_pose():
 	brush_lift = 0.0
 	brush_answer = 0.0
 	brush_side = 0.0
+	storm_brace = 0.0
 	balance_arms = 0.0
 	balance_wrists = 0.0
 	balance_side = 0.0
@@ -285,7 +287,7 @@ func pose(pelvis: Vector3, feet: Array[Vector3], facing: Basis, delta: float, sw
 	var chest := facing * Basis.from_euler(Vector3(-0.125-flex*0.115-balance*0.065-strain*0.11,-twist,lean-sway*0.24+balance_side*balance_arms*0.16))
 	# Shoulder turns away first; the opposite sleeve follows as they catch themselves.
 	var shoulder_check := brush_side*(0.19*brush_lift-0.09*brush_answer)
-	chest *= Basis.from_euler(Vector3(-0.90*absf(fall)-0.13*brush_lift,shoulder_check,-0.84*fall-0.12*shoulder_check))
+	chest *= Basis.from_euler(Vector3(-0.90*absf(fall)-0.13*brush_lift-0.13*storm_brace,shoulder_check,-0.84*fall-0.12*shoulder_check))
 	body.global_transform = Transform3D(chest, pelvis)
 	belt.global_transform = Transform3D(facing*Basis(Vector3.UP,pelvic_yaw),pelvis)
 
@@ -332,6 +334,9 @@ func pose_arm(i: int, side: int, chest: Basis, facing: Basis, pelvis: Vector3, l
 		var lower_catch := Vector3(side*(0.010 if first else -0.04),0.145 if first else 0.08,-0.235)
 		upper = upper.lerp(upper_catch,catch_weight*0.92)
 		lower = lower.lerp(lower_catch,catch_weight*0.92)
+	# Two grounded boots: tuck the arms in low rather than flailing.
+	upper = upper.lerp(Vector3(side*0.047,-0.28,-0.070),storm_brace)
+	lower = lower.lerp(Vector3(-side*0.092,-0.115,-0.218),storm_brace)
 	var elbow := shoulder + facing * upper.normalized()*0.30
 	var wrist := elbow + facing * lower.normalized()*0.28
 	var arm = arms[i]

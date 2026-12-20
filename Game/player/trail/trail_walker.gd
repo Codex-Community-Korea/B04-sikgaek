@@ -595,6 +595,12 @@ func feedback(delta: float):
 	rig.brush_side = wildlife_recoil_side if skid==0.0 and not stumble else 0.0
 	rig.brush_lift = brush if rig.brush_side!=0.0 else 0.0
 	rig.brush_answer = smoothstep(0.09,0.23,brush_time)*(1.0-smoothstep(0.25,DEER_RECOIL_SECONDS,brush_time)) if rig.brush_side!=0.0 else 0.0
+	var two_planted := initialized and phase==Phase.READY and not holding and return_time<=0.0 and not stumble and skid==0.0
+	two_planted = two_planted and contacts[0].get("supported",false) and contacts[1].get("supported",false)
+	var ground_brace := smoothstep(0.12,0.77,absf(wind_pressure)) if two_planted else 0.0
+	if stable_camera or camera_roll<=0.02:
+		ground_brace *= 0.56
+	rig.storm_brace = lerpf(rig.storm_brace,ground_brace,1.0-exp(-15.0*delta)) if delta>0.0 else ground_brace
 	rig.balance_direction = skid
 	rig.brace_pulse = 0.25*sin(PI*smoothstep(0.0,0.32,skid_time)) if skid!=0 else 0.0
 	var danger := maxf(fatigue,absf(sway))
