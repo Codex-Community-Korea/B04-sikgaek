@@ -1,0 +1,7 @@
+.godot/
+*.log
+.env
+.env.*
+!.env.example
+export_credentials.cfg
+__pycache__/

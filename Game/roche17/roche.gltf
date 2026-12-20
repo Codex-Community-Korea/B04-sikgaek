@@ -1,0 +1,149 @@
+{
+  "asset": {
+    "version": "2.0",
+    "extras": {
+      "author": "yannhautevelle (https://sketchfab.com/yannhautevelle)",
+      "license": "CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)",
+      "source": "https://sketchfab.com/3d-models/td-n6-roche-n17-24e318ac63264036a9ec5e5c54f10096",
+      "title": "TD n\u00b06 - Roche n\u00b017"
+    }
+  },
+  "scene": 0,
+  "scenes": [
+    {
+      "nodes": [
+        0
+      ]
+    }
+  ],
+  "nodes": [
+    {
+      "mesh": 0,
+      "name": "Roche17"
+    }
+  ],
+  "meshes": [
+    {
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0,
+            "NORMAL": 1,
+            "TEXCOORD_0": 2
+          },
+          "indices": 3,
+          "material": 0
+        }
+      ]
+    }
+  ],
+  "materials": [
+    {
+      "pbrMetallicRoughness": {
+        "baseColorTexture": {
+          "index": 0
+        },
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.8
+      }
+    }
+  ],
+  "textures": [
+    {
+      "source": 0
+    }
+  ],
+  "images": [
+    {
+      "uri": "granite.jpg"
+    }
+  ],
+  "buffers": [
+    {
+      "uri": "roche.bin",
+      "byteLength": 73920
+    }
+  ],
+  "accessors": [
+    {
+      "bufferView": 0,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 1734,
+      "min": [
+        -0.9965179562568665,
+        -0.9793604612350464,
+        -0.9908969402313232
+      ],
+      "max": [
+        0.9874885082244873,
+        0.99106764793396,
+        0.9649429321289062
+      ]
+    },
+    {
+      "bufferView": 1,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 1734,
+      "min": [
+        -0.9993383884429932,
+        -0.9986974596977234,
+        -0.9985697269439697
+      ],
+      "max": [
+        0.9996864199638367,
+        0.994378924369812,
+        0.998499870300293
+      ]
+    },
+    {
+      "bufferView": 2,
+      "componentType": 5126,
+      "type": "VEC2",
+      "count": 1734,
+      "min": [
+        0.0052083334885537624,
+        0.0078125
+      ],
+      "max": [
+        0.9947916865348816,
+        0.9921875
+      ]
+    },
+    {
+      "bufferView": 3,
+      "componentType": 5123,
+      "type": "SCALAR",
+      "count": 9216,
+      "min": [
+        0
+      ],
+      "max": [
+        1733
+      ]
+    }
+  ],
+  "bufferViews": [
+    {
+      "buffer": 0,
+      "byteOffset": 0,
+      "byteLength": 20808
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 20808,
+      "byteLength": 20808
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 41616,
+      "byteLength": 13872
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 55488,
+      "byteLength": 18432
+    }
+  ]
+}

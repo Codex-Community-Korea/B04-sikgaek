@@ -1,0 +1,10 @@
+config_version=5
+[application]
+config/name="돌길 미리보기"
+run/main_scene="res://inspect.tscn"
+[display]
+window/size/viewport_width=1152
+window/size/viewport_height=648
+[rendering]
+renderer/rendering_method="gl_compatibility"
+anti_aliasing/quality/msaa_3d=1
