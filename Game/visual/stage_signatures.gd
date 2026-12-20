@@ -222,10 +222,14 @@ func _physics_process(delta: float) -> void:
 			var decay:=lerpf(0.18,1.0,exp(-t*1.6))
 			pulse=sin(t*17.0)*decay*0.24
 		bushes[i].rotation.z=lerpf(bushes[i].rotation.z,pulse,1.0-exp(-18.0*delta))
-	brush.visible=desired>=0 and age-entered_at<0.96
+	# The wildlife roster can schedule beyond the authored shrub sites.
+	var origin := Vector3.INF
+	if desired>=0 and age-entered_at<0.96 and trail.wildlife_distance_at(desired)>=0.0:
+		origin=trail.wildlife_entry(desired)
+	brush.visible=origin.is_finite()
 	if brush.visible:
 		var direction: float=events.wildlife_side
-		brush.global_position=bush_origins[desired]
+		brush.global_position=origin
 		var since := age-entered_at
 		for i in leaf_blades.instance_count:
 			var u:=clampf((since-i*0.036)/0.61,0.0,1.0)

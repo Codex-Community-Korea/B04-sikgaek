@@ -355,7 +355,9 @@ func active_wildlife_near(player_m: float) -> bool:
 	var world = get_parent()
 	if world.crossing<0 or world.stage_hazards.wildlife_phase not in [1,2]:
 		return false
-	var crossing_m: float = Route.CROSSINGS[world.crossing]
+	var crossing_m: float = world.wildlife_distance_at(world.crossing)
+	if crossing_m < 0.0:
+		return false
 	return absf(crossing_m-player_m)<3.25 or (state!=State.ABSENT and absf(crossing_m-meters)<3.5)
 
 # A new pair enters above the bend, never in either visible camera.
