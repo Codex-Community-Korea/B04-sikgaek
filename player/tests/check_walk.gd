@@ -39,10 +39,26 @@ func landed(foot, position, normal, supported):
 	check(supported and normal.y > 0.99 and p.impact.playing, "Contact or audio missing")
 	count += 1
 
+func check_view():
+	# A point inside the frustum can still be hidden behind an oversized joint.
+	var eye: Vector3 = p.eyes.global_position
+	var target_point: Vector3 = p.rig.marker.global_position
+	check(p.eyes.is_position_in_frustum(target_point), "Aim outside camera")
+	for limb in p.rig.legs + p.rig.arms:
+		for piece in limb:
+			if piece is MeshInstance3D:
+				var hit = piece.get_aabb().intersects_segment(piece.to_local(eye), piece.to_local(target_point))
+				check(hit == null, "Limb occludes default aim")
+	for leg in p.rig.legs:
+		var knee = leg[3]
+		var size: Vector3 = knee.global_basis.get_scale() * knee.get_aabb().size
+		check(size.length() > 0.18 and size.length() < 0.36, "Knee exceeds expected size")
+
 func run(player):
 	p = player
 	press(KEY_R)
 	await ticks(4)
+	check_view()
 	var initial = p.feet.duplicate()
 	var shift := InputEventKey.new()
 	shift.keycode = KEY_SHIFT
@@ -93,6 +109,7 @@ func run(player):
 			mouse(Vector2(-1 if i%2 == 0 else 1, 1) * screen_height * 0.025)
 			await ticks(2)
 			check(before.distance_to(p.preview.position) > 0.01, "Aim did not move")
+		check_view()
 		target = p.rig.marker.global_position - Vector3.UP * 0.004
 		last_eye = p.eyes.global_position
 		press(code)

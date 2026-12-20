@@ -7,7 +7,12 @@ enum Phase { READY, LOAD, SWING, TRANSFER }
 @export var swing_seconds := 0.36
 @export var transfer_seconds := 0.29
 @export var compression := 0.047
-@export var camera_response := 13.0
+@export_group("First person")
+@export_range(55.0, 85.0) var look_down_degrees := 76.0
+@export_range(0.15, 0.5) var eye_forward := 0.37
+@export_range(5.0, 24.0) var camera_response := 12.0
+@export_range(0.0, 1.0) var impact_follow := 0.38
+@export_range(0.0, 1.0) var lateral_follow := 0.55
 
 @onready var eyes: Camera3D = $Eyes
 @onready var rig = $Rig
@@ -60,9 +65,18 @@ func _initialize():
 		sample_ground(spawn * Vector3(0.15, 0, 0))]
 	feet = [contacts[0].position, contacts[1].position]
 	pelvis = spawn.origin + Vector3.UP * 0.91
-	eyes.global_transform = Transform3D(facing * Basis(Vector3.RIGHT, deg_to_rad(-76)),
-		pelvis + facing * Vector3(0, 0.69, -0.32))
+	eyes.global_transform = Transform3D(facing * Basis(Vector3.RIGHT, deg_to_rad(-look_down_degrees)),
+		_eye_target())
 	initialized = contacts[0].supported and contacts[1].supported
+
+func _eye_target() -> Vector3:
+	# Use planted locations, never the moving shoe, to stabilize lateral sway.
+	var mid: Vector3 = (contacts[0].position + contacts[1].position) * 0.5
+	var weight := facing.inverse() * (pelvis - mid)
+	weight.x *= lateral_follow
+	weight.y = 1.60 + (weight.y - 0.91) * impact_follow
+	weight.z -= eye_forward
+	return mid + facing * weight
 
 func _unhandled_input(event):
 	if event is InputEventKey and event.keycode == KEY_SHIFT:
@@ -121,7 +135,7 @@ func _physics_process(delta):
 	if phase != Phase.READY:
 		_advance(delta)
 	eyes.global_position = eyes.global_position.lerp(
-		pelvis + facing * Vector3(0, 0.69, -0.32), 1.0 - exp(-camera_response * delta))
+		_eye_target(), 1.0 - exp(-camera_response * delta))
 	var swing := Vector2.ZERO
 	if phase == Phase.SWING:
 		swing[moving] = elapsed / swing_seconds
