@@ -73,7 +73,7 @@ func animate(crossing_elapsed: float, actor_visible: bool):
 			mixer.stop()
 			visual_clip = &""
 		return
-	var clip: StringName = &"Alert" if crossing_elapsed<0.55 else (&"Leap" if crossing_elapsed>=1.06 and crossing_elapsed<1.35 else &"Run")
+	var clip: StringName = &"Idle" if crossing_elapsed==0.0 else (&"Alert" if crossing_elapsed<0.55 else (&"Leap" if crossing_elapsed>=1.06 and crossing_elapsed<1.35 else &"Run"))
 	if clip!=visual_clip or (not mixer.is_playing() and clip==&"Run"):
 		mixer.play(clip,0.07,1.20 if clip==&"Run" else 1.0)
 		visual_clip = clip
@@ -82,5 +82,5 @@ func animate(crossing_elapsed: float, actor_visible: bool):
 	visual.position.y = base_height-0.24*absf(sin(normalized*TAU))
 	# Brighter after the actor steps into the lane; no periodic strobing.
 	var in_lane := smoothstep(0.55,0.83,crossing_elapsed)*(1.0-smoothstep(1.58,1.85,crossing_elapsed))
-	rim.set_shader_parameter("rim_opacity",lerpf(0.68,0.88,in_lane))
+	rim.set_shader_parameter("rim_opacity",lerpf(0.68,0.88,in_lane) if crossing_elapsed>0.0 else 0.0)
 	rim.set_shader_parameter("width_m",lerpf(0.014,0.019,in_lane))

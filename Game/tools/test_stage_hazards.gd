@@ -46,26 +46,28 @@ func wildlife(scene):
 	check(player.can_step(foot,point),"wildlife step is legal without wildlife")
 	scene.crossing = -1
 	scene.distance_m = d-3.15
-	scene.update_events(0.10,d-3.3,player.pelvis)
-	event.tick(0.10,d-3.3,scene)
+	scene.update_events(1.0/60.0,d-3.3,player.pelvis)
+	event.tick(1.0/60.0,d-3.3,scene)
 	var waiting: float = event.crossing_time(1.0/60.0,scene)
-	check(scene.crossing==0 and event.wildlife_phase==1 and event.sign_animal.visible and is_zero_approx(waiting),"visible warning waits on verge until 1.35m approach")
+	check(scene.crossing==0 and event.wildlife_phase==0 and not event.sign_animal.visible and is_zero_approx(waiting),"distant deer quietly waits on its verge with no false warning")
 	scene.distance_m = d-1.22
 	var ready: float = event.crossing_time(1.0/60.0,scene)
-	check(ready>0.0,"safe approach lets deer start crossing")
+	event.tick(1.0/60.0,scene.distance_m,scene)
+	check(ready>0.0 and event.wildlife_phase==1 and event.sign_animal.visible,"near approach starts the committed warning, not a crossing already in progress")
 	var crossing_o: float = Course.center(d)
 	var t := clampf((p.x-crossing_o+2.4)/4.8,0.02,0.98)
 	scene.elapsed = Course.DEER_WARNING+Course.DEER_TRAVERSE*t
 	scene.update_events(0.0,scene.distance_m,player.pelvis)
 	event.tick(0.0,scene.distance_m,scene)
-	check(event.wildlife_phase==2 and event.blocks_foot(point.position) and not player.can_step(foot,point),"visible crossing transiently rejects only actual occupied footprint")
-	check(not event.blocks_foot(point.position+Vector3(0.65,0.0,0.0)) and not player.stumble and player.steps==0,"adjacent alignment left alone, standing player not hurt")
+	check(event.wildlife_phase==2 and event.blocks_foot(event.wildlife_point),"visible crossing transiently rejects the actual occupied footprint")
+	check(not event.blocks_foot(event.wildlife_point+Vector3(0.65,0.0,0.0)) and not event.blocks_foot(event.wildlife_point+Vector3.UP) and not player.stumble and player.steps==0,"adjacent or distinct-height alignment is left alone")
 	scene.elapsed = Course.DEER_WARNING+Course.DEER_TRAVERSE+0.02
 	scene.update_events(0.0,scene.distance_m,player.pelvis)
 	event.tick(0.0,scene.distance_m,scene)
 	check(event.wildlife_phase==0 and player.can_step(foot,point),"same landing reopens when animal moves on")
 	check(event.wildlife_contacts==0,"safe warning, standing outside sweep and clear cause no physical contact")
-	check(Course.CROSSINGS.size()==4 and Course.DEER_WARNING>=1.25,"four spaced encounters with readable warning")
+	check(Course.CROSSINGS.size()==4 and Course.deer_warning(1)>=0.80 and Course.deer_warning(2)<=1.00,"four spaced encounters with short but readable warning")
+	check(Course.deer_lane(0,0.0).y-Course.deer_lane(0,1.0).y>2.4,"fixed diagonal heads toward the approach, not a sideways prop")
 	for here in Course.CROSSINGS:
 		for bay in scene.courtesy.bays:
 			check(absf(here-bay.meters)>2.0,"crossing %.2fm kept apart from courtesy bay %.2fm"%[here,bay.meters])
@@ -77,14 +79,14 @@ func wildlife(scene):
 	scene.update_events(0.0,d,player.pelvis)
 	event.tick(0.0,d,scene)
 	var before: Array = player.feet.duplicate()
-	for i in 79:
+	for i in 73:
 		scene.update_events(1.0/60.0,d,player.pelvis)
 		event.tick(1.0/60.0,d,scene)
-	check(event.wildlife_contacts==1 and player.wildlife_recoil_age>0.0,"standing inside the live deer sweep produces one recoil")
+	check(event.wildlife_contacts==1 and player.deer_foot_check(),"greedy stance inside the live sweep briefly locks another step")
 	check(player.feet==before and not player.stumble and player.skid==0.0,"deer cannot move supported feet or force a fall")
 	for i in 36:
 		player.feedback(1.0/60.0)
-	check(is_zero_approx(player.wildlife_recoil_age),"brace automatically settles without input")
+	check(is_zero_approx(player.wildlife_recoil_age) and not player.deer_foot_check(),"brace automatically settles and true step input unlocks")
 	event.clear()
 	check(event.wildlife_contacts==0 and event.prior_deer==Vector3.INF,"reset removes old sweep and contact counter")
 

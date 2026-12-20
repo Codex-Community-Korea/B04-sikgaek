@@ -167,18 +167,22 @@ func update_events(delta, previous, focus):
 		if previous < trigger and distance_m >= trigger:
 			crossing = i
 			elapsed = 0
+	var deer_warning := Course.DEER_WARNING
 	if crossing >= 0:
 		elapsed += delta
-		var d = Course.CROSSINGS[crossing]
-		var side = 1 if crossing%2 == 0 else -1
-		var t = clampf((elapsed-Course.DEER_WARNING)/Course.DEER_TRAVERSE,0,1)
-		deer.rotation.y = 0 if side == 1 else PI
-		deer.position = Course.slope(Vector2(Course.center(d)+side*lerpf(-2.4,2.4,t),d))
+		var d: float = Course.CROSSINGS[crossing]
+		deer_warning = Course.deer_warning(crossing)
+		var t := clampf((elapsed-deer_warning)/Course.DEER_TRAVERSE,0.0,1.0)
+		var track := Course.deer_lane(crossing,1.0)-Course.deer_lane(crossing,0.0)
+		deer.rotation.y = atan2(track.y,track.x)
+		deer.position = Course.slope(Course.deer_lane(crossing,t))
 		deer.position.y += 0.24*abs(sin(t*TAU))
-		if elapsed >= Course.DEER_WARNING+Course.DEER_TRAVERSE or abs(distance_m-d)>4:
+		if elapsed >= deer_warning+Course.DEER_TRAVERSE or abs(distance_m-d)>4.0:
 			crossing = -1
 	deer.visible = crossing >= 0
-	water_deer_visual.animate(elapsed-Course.DEER_WARNING+0.55,deer.visible)
+	var warning_live: bool = crossing>=0 and (elapsed>=0.04 or Course.CROSSINGS[crossing]-distance_m<=Course.DEER_COMMIT_DISTANCE)
+	var anim_time := 0.0 if not warning_live else 0.06+0.49*clampf(elapsed/deer_warning,0.0,1.0)+1.30*clampf((elapsed-deer_warning)/Course.DEER_TRAVERSE,0.0,1.0)
+	water_deer_visual.animate(anim_time,deer.visible)
 	var storm = distance_m >= Course.STORM
 	var blend = smoothstep(Course.STORM-2.25,Course.STORM+2.0,distance_m)
 	var veil := smoothstep(Course.STORM-1.95,Course.STORM+2.7,distance_m)
@@ -187,9 +191,11 @@ func update_events(delta, previous, focus):
 	var cover: float = blend*(1.0-0.73*opening)
 	sky.background_color = Color("657e84").lerp(Color("526675"),cover)
 	sky.fog_light_color = sky.background_color
-	sky.fog_depth_begin = lerpf(13.0,8.0,veil)+2.6*opening
-	sky.fog_depth_end = lerpf(115.0,39.0,veil)-7.0*wind_depth_accent*veil+43.0*opening
-	sky.fog_density = lerpf(0.40,0.78,veil)-0.22*opening
+	sky.fog_depth_begin = lerpf(13.0,4.8,veil)-2.55*wind_depth_accent*veil+6.2*opening
+	sky.fog_depth_end = lerpf(115.0,16.8,veil)-8.5*wind_depth_accent*veil+63.0*opening
+	sky.fog_density = lerpf(0.40,0.91,veil)+0.07*wind_depth_accent*veil-0.31*opening
+	sky.fog_depth_curve = lerpf(1.35,1.41,veil)+0.20*opening
+	sky.fog_sky_affect = veil*(0.37+0.54*wind_depth_accent)*(1.0-0.79*opening)
 	ridge_material.set_shader_parameter("storm",cover)
 	light.light_energy = lerpf(1.12,0.49,blend)+opening*0.31
 	light.light_color = Color("ffdbac").lerp(Color("bac9db"),cover)

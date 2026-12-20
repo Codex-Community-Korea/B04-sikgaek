@@ -248,7 +248,7 @@ func terrain(origin: Vector3, ray: Vector3) -> Dictionary:
 	return {"position":point,"normal":normal,"supported":false}
 
 func can_step(i: int, hit: Dictionary) -> bool:
-	if complete or looking or hit.is_empty() or not hit.supported or i not in [0,1] or not contacts[1-i].supported:
+	if complete or looking or deer_foot_check() or hit.is_empty() or not hit.supported or i not in [0,1] or not contacts[1-i].supported:
 		return false
 	var support := feet[1-i]
 	var offset: Vector3 = facing.inverse() * (hit.position-support)
@@ -356,7 +356,7 @@ func _unhandled_input(event):
 						if holding:
 							withdraw(false)
 						return
-				if not initialized or looking or complete or return_time > 0 or skid!=0 or not queued_hit.is_empty():
+				if not initialized or looking or complete or return_time > 0 or skid!=0 or deer_foot_check() or not queued_hit.is_empty():
 					return
 				var foot := 0 if key == KEY_Q else 1
 				if phase != Phase.READY:
@@ -431,7 +431,21 @@ func lift_foot(foot := -1):
 	contacts[moving].supported = false
 
 func _eye_target() -> Vector3:
-	return super._eye_target()+facing*Vector3(0.18*fall_side,-0.74,-0.29)*absf(rig.fall)
+	var natural := super._eye_target()
+	if not stumble:
+		return natural
+	var time_down := clampf(FALL_TIME-return_time,0.0,FALL_TIME)
+	var drop := smoothstep(0.13,0.74,time_down)
+	if stable_camera or camera_roll<=0.02:
+		# A quiet framing option still shows the hands and landing. It neither
+		# lifts the viewing angle nor teleports the eye when contact is lost.
+		return natural+facing*Vector3(0.055*fall_side,-0.24,-0.035)*drop
+	var support_y := floor_height
+	if contacts.size()==2 and not contacts[0].is_empty() and not contacts[1].is_empty():
+		support_y=minf(float(contacts[0].position.y),float(contacts[1].position.y))
+	var rest := Vector3(pelvis.x,support_y+0.49,pelvis.z)
+	rest+=facing*Vector3(0.17*fall_side,0.0,-0.47)
+	return natural.lerp(rest,drop)
 
 func recover_wet_impact(delta: float):
 	var before := minf(wet_time_left,WET_RECOVERY)
@@ -473,14 +487,24 @@ func _physics_process(delta):
 	var pitch := lerpf(-deg_to_rad(look_down_degrees),0.135,smoothstep(0.0,1.88,intro))
 	var rot := Vector3(gaze.y,gaze.x,0) if looking else Vector3(pitch,0,0)
 	var wind_lean := wind_pressure*0.026
-	var fall_motion := 0.12 if stable_camera else 1.0
-	var roll: float = -camera_roll*(sway*0.048+rig.fall*0.91*fall_motion+wind_lean)
-	if stumble and not looking:
-		# Lose footing, catch a glimpse of the sky, then settle after impact.
-		var t := FALL_TIME-return_time
-		var sky := smoothstep(0.09,0.49,t)-0.12*smoothstep(0.54,0.74,t)
-		rot.x = lerpf(pitch,1.18,sky*camera_roll*fall_motion)
-		rot.y = -fall_side*0.38*sky*camera_roll*fall_motion
+	var roll: float = -camera_roll*(sway*0.048+wind_lean)
+	if stumble:
+		var time_down := clampf(FALL_TIME-return_time,0.0,FALL_TIME)
+		var brace := smoothstep(0.04,0.18,time_down)
+		var rise := smoothstep(0.18,0.70,time_down)
+		var settle_head := smoothstep(0.70,0.91,time_down)
+		var still := stable_camera or camera_roll<=0.02
+		var turn := (0.045 if still else 0.174)*brace*(1.0-0.45*settle_head)*camera_roll
+		var cap := 0.058 if still else 0.192
+		roll=clampf(roll-fall_side*turn,-cap,cap)
+		if not looking:
+			if still:
+				rot.x=pitch+deg_to_rad(5.0)*brace*camera_roll
+			else:
+				# Hands remain in frame at loss of contact; the eye follows
+				# the head only after the brace, then settles toward the trees.
+				rot.x=lerpf(pitch+deg_to_rad(8.0)*brace,deg_to_rad(45.0),rise)-deg_to_rad(9.0)*settle_head
+				rot.y=-fall_side*0.115*rise*(1.0-0.47*settle_head)
 	var target := facing*Basis.from_euler(rot)*Basis(Vector3.BACK,roll)
 	eyes.basis = eyes.basis.slerp(target,1.0-exp(-12.0*delta)) if intro<=0 else target
 	if rejected_aim_uv.is_finite() and return_time<=0:
@@ -580,9 +604,18 @@ func catch_balance(delta: float):
 		skid = 0.0
 		withdraw(true)
 
+func deer_foot_check() -> bool:
+	# Keep an already committed step, but allow a beat to catch balance.
+	return wildlife_recoil_age>0.13
+
 func brush_deer(side: float) -> void:
 	wildlife_recoil_age = DEER_RECOIL_SECONDS
 	wildlife_recoil_side = signf(side)
+	buffered = -1
+	queued_foot = -1
+	queued_hit = {}
+	if holding and phase==Phase.READY:
+		withdraw(false)
 
 func deer_recoil() -> float:
 	var age := DEER_RECOIL_SECONDS-wildlife_recoil_age
@@ -606,6 +639,25 @@ func feedback(delta: float):
 	var danger := maxf(fatigue,absf(sway))
 	rig.strain = lerpf(rig.strain, (0.32+danger*0.68) if holding or stumble else 0.0,1-exp(-10*delta))
 	rig.sway = sway + sin(held_time*26)*danger*danger*0.055 + wind_pressure*0.16 + wildlife_recoil_side*brush*0.53
+	var counter_scene = get_parent()
+	var rear_target := 0.0
+	var active_view := get_viewport().get_camera_3d()
+	var actual_rear: bool = counter_scene.rear_selected or (
+		counter_scene.automatic_rear and counter_scene.camera_blend>=0.72 and active_view==counter_scene.cinematic
+	)
+	# Exaggerate only the chest silhouette; posture never changes feet or camera.
+	if actual_rear and not looking and not stumble:
+		var correction: int = int(right)-int(left)
+		var shown_drift := signf(skid) if skid!=0.0 else (signf(sway) if holding and absf(wind_pressure)>0.27 else 0.0)
+		if shown_drift!=0.0:
+			var magnitude := smoothstep(0.20,0.90,absf(sway))
+			var wrong := shown_drift*float(correction)>0.0
+			var right_way := shown_drift*float(correction)<0.0
+			var limit := 43.0 if wrong else (16.0 if right_way else 35.0)
+			var motion_scale := 0.60 if stable_camera or camera_roll<=0.02 else 1.0
+			rear_target = -shown_drift * deg_to_rad(lerpf(13.0,limit,magnitude)) * motion_scale
+			rig.brace_pulse += 0.27*magnitude if wrong else 0.0
+	rig.rear_counter_lean = lerpf(rig.rear_counter_lean,rear_target,1.0-exp(-10.0*delta)) if delta>0.0 else rear_target
 	for j in leg_materials.size():
 		var support := (j < 3 and moving == 1) or (j >= 3 and moving == 0)
 		var heat := smoothstep(0.19,0.91,danger) if support and (holding or stumble) else 0.0

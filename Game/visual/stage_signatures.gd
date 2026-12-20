@@ -3,7 +3,7 @@ extends Node3D
 const Course = preload("res://route.gd")
 const Verge = preload("res://visual/trailside.gd")
 const Leaves = preload("res://visual/leaf_cutouts.gd")
-const DRIFT := 24
+const DRIFT := 31
 var trail: Node3D
 var bushes: Array[Node3D] = []
 var bush_origins: Array[Vector3] = []
@@ -69,7 +69,7 @@ func _build_wind() -> void:
 	st.generate_normals()
 	var ribbon:=st.commit()
 	var material:=StandardMaterial3D.new()
-	material.albedo_color=Color("b7b185")
+	material.albedo_color=Color("c4bb91")
 	material.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
 	material.cull_mode=BaseMaterial3D.CULL_DISABLED
 	ribbon.surface_set_material(0,material)
@@ -115,7 +115,7 @@ func _build_wind_grass() -> void:
 	mat.roughness=0.89
 	mat.cull_mode=BaseMaterial3D.CULL_DISABLED
 	blade.surface_set_material(0,mat)
-	for center: float in [Course.STORM-0.75,Course.STORM+5.7,Course.STORM+18.6]:
+	for center: float in [Course.STORM-0.75,78.65,84.25,91.5,97.1]:
 		for side: float in [-1.0,1.0]:
 			for n in 9:
 				var x:=side*(1.12+0.29*float(n%3)+0.12*sin(n*2.1))
@@ -138,16 +138,16 @@ func _wind_visual(delta: float, events) -> void:
 	var target:=0.0
 	if stage>0 and side!=0.0:
 		# Existing player wind is the only gameplay force. The visual tail has no effect on it.
-		target=0.46 if stage==1 else clampf(0.45+absf(events.pressure)*0.55,0.0,1.0)
+		target=0.51 if stage==1 else clampf(0.50+absf(events.pressure)*0.50,0.0,1.0)
 	elif d>=Course.STORM-2.2 and d<Course.STORM+0.40:
-		side=events.GUST_DIRECTIONS[0]
+		side=events.gust_direction(0)
 		target=smoothstep(Course.STORM-2.2,Course.STORM-0.35,d)*0.37
 	elif d<Course.STAIRS:
 		var next_gust: int=events.gust_index+1
-		if next_gust<events.GUST_DISTANCE.size():
-			var arriving: float=events.GUST_DISTANCE[next_gust]-d
+		if next_gust<events.gust_locations.size():
+			var arriving: float=events.gust_station(next_gust)-d
 			if arriving>0.0 and arriving<1.6:
-				side=events.GUST_DIRECTIONS[next_gust]
+				side=events.gust_direction(next_gust)
 				target=(1.0-smoothstep(0.24,1.6,arriving))*0.29
 	wind_tip=lerpf(wind_tip,target,1.0-exp(-(9.0 if target>wind_tip else 5.4)*delta))
 	if side!=0.0:
@@ -178,7 +178,7 @@ func _wind_visual(delta: float, events) -> void:
 		var y:=0.07+0.46*fposmod(float(i)*0.683,1.0)+0.11*sin(u*TAU+i)
 		var leave_center:=smoothstep(0.39,0.71,absf(x))
 		var fade_edge:=smoothstep(0.0,0.12,u)*(1.0-smoothstep(0.86,1.0,u))
-		var scale:=Vector3(1,1,1)*wind_alpha*fade_edge*leave_center*(0.60+0.64*fposmod(float(i)*0.37,1.0))
+		var scale:=Vector3(1,1,1)*(0.28+wind_alpha*0.92)*fade_edge*leave_center*(0.56+0.73*fposmod(float(i)*0.37,1.0))
 		var tilt:=Basis.from_euler(Vector3(i*0.17+u*5.0,0.19*sin(i),-0.18*travel+sin(u*TAU+i)*0.23))
 		particles.set_instance_transform(i,Transform3D(tilt.scaled(scale),Vector3(x,y,z)))
 func _build_stone_gate(verge: Node3D) -> void:

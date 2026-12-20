@@ -49,6 +49,9 @@ func _ready():
 	label.add_theme_font_size_override("font_size", 15)
 	add_child(label)
 	setup_edge()
+	var counter = preload("res://player/trail/back_counter_overlay.gd").new()
+	counter.setup(scene_root)
+	get_parent().add_child.call_deferred(counter)
 	hide()
 
 # Reuse the same briefing when explicit developer checkpoints skip an entry.

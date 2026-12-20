@@ -31,14 +31,14 @@ func run():
 	var camera_before := root.get_camera_3d()
 	var samples: Array[Vector2] = []
 	for item in [Vector2(0.20,0),Vector2(0.78,1),Vector2(1.12,2),Vector2(1.60,1)]:
-		world.elapsed=item.x+(Course.DEER_WARNING-0.55)
+		world.elapsed=Course.DEER_WARNING*minf(item.x/0.55,1.0)+Course.DEER_TRAVERSE*clampf((item.x-0.55)/1.30,0.0,1.0)
 		world.update_events(0.0,world.distance_m,Course.slope(Vector2(Course.center(world.distance_m),world.distance_m)))
 		world.stage_hazards.tick(0.0,world.distance_m,world)
 		var clip: StringName = [&"Alert",&"Run",&"Leap"][int(item.y)]
 		expect(world.deer.visible and controller.mixer.current_animation==clip and root.get_camera_3d()==camera_before,
 			"same visible crossing actor uses "+String(clip)+" in-place without switching camera")
 		samples.append(Vector2(world.deer.position.x,world.deer.position.z))
-	expect(samples[0].x<samples[1].x and samples[1].x<samples[2].x and samples[2].x<samples[3].x and is_equal_approx(samples[0].y,samples[3].y),
+	expect(samples[0].x<samples[1].x and samples[1].x<samples[2].x and samples[2].x<samples[3].x and samples[3].y-samples[0].y>1.6,
 		"actual course slot, same crossing direction")
 	world.elapsed=Course.DEER_WARNING+Course.DEER_TRAVERSE+0.02
 	world.update_events(0.0,world.distance_m,Vector3.ZERO)

@@ -51,6 +51,9 @@ func _ready():
 	add_child(stage_hazards)
 	add_child(courtesy)
 	courtesy.setup(path,player)
+	var soundscape = preload("res://player/trail/trail_audio_mix.gd").new()
+	soundscape.name = "TrailAudioMix"
+	add_child(soundscape)
 	player.foot_landed.connect(landing)
 	if DisplayServer.get_name() != "headless":
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
@@ -218,7 +221,9 @@ func draw_cursor():
 
 func _process(delta):
 	cursor.queue_redraw()
-	var monitoring: bool = automatic_rear and player.initialized and not rear_selected and not player.looking and not tour.active and not player.complete and (not player.stumble or camera_blend>0.0)
+	var monitoring: bool = automatic_rear and player.initialized and not rear_selected and not player.looking and not tour.active and not player.complete and (not player.stumble or cinematic.current)
+	if player.stumble and not cinematic.current and rear_monitor.visible:
+		rear_monitor.reset()
 	var want_rear := smoothstep(0.0,1.0,camera_blend)>=RearMonitor.MAIN_HANDOFF_AT
 	var pending_cut := monitoring and want_rear!=cinematic.current
 	rear_monitor.tick(delta,monitoring,$Rear,courtesy.nearby(),rain.emitting,player.camera_roll<=0.02,camera_blend,cinematic,pending_cut)
@@ -418,8 +423,8 @@ func update_cinematic(delta: float) -> void:
 		if cinematic.current:
 			base.make_current()
 		return
-	var active: bool = player.stumble or (player.skid != 0.0 and (rear_selected or player.skid_time>=0.09))
-	camera_blend = move_toward(camera_blend,1.0 if active else 0.0,delta/((0.27 if active else 0.36) if rear_selected else (0.57 if active else 0.55)))
+	var active: bool = (player.stumble and rear_selected) or (not player.stumble and player.skid != 0.0 and (rear_selected or player.skid_time>=0.09))
+	camera_blend = move_toward(camera_blend,1.0 if active else 0.0,delta/((0.27 if active else 0.36) if rear_selected else (0.57 if active else (0.20 if player.stumble else 0.55))))
 	if camera_blend <= 0.0:
 		skid_roll = 0.0
 		if cinematic.current and rear_selected:
@@ -592,12 +597,25 @@ func verify():
 	var max_eye := 0.0
 	var prev_eye: Vector3 = player.eyes.global_position
 	for n in path.steps.size():
+		# The verification walker respects a live animal; it does not bypass
+		# collision or inject a new foot while another body occupies the path.
+		var restart_input: bool = stage_hazards.wildlife_phase in [1,2] or player.deer_foot_check()
+		if restart_input:
+			if player.holding:
+				var cancel_hold := InputEventKey.new()
+				cancel_hold.physical_keycode = KEY_SPACE
+				cancel_hold.pressed = true
+				get_viewport().push_input(cancel_hold)
+			for wait in 195:
+				if stage_hazards.wildlife_phase not in [1,2] and not player.deer_foot_check() and player.return_time<=0.0:
+					break
+				await get_tree().physics_frame
 		var i: int = 1-n%2
 		var other: Vector3 = player.feet[1-i]
 		var key := InputEventKey.new()
 		key.physical_keycode = KEY_Q if i==0 else KEY_E
 		key.pressed = true
-		if not continuous or n==0:
+		if not continuous or n==0 or restart_input:
 			get_viewport().push_input(key)
 		elif not player.holding:
 			failures += 1

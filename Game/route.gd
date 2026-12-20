@@ -18,9 +18,21 @@ const STAIRS := 101.9
 const STAIRS_END := 116.50
 const FINISH = COUNT * SPACING
 # Forest encounters share the same real map positions and reversible timing.
-const CROSSINGS = [84 * SPACING, 97 * SPACING, 110 * SPACING, 123 * SPACING]
-const DEER_WARNING := 1.30
-const DEER_TRAVERSE := 1.30
+const CROSSINGS = [88 * SPACING, 97 * SPACING, 110 * SPACING, 123 * SPACING]
+const DEER_WARNING := 0.90
+const DEER_TRAVERSE := 1.19
+const DEER_COMMIT_DISTANCE := 1.62
+const DEER_WARNING_VARIATION := [0.0,-0.06,0.06,-0.02]
+
+static func deer_warning(station: int) -> float:
+	return DEER_WARNING + DEER_WARNING_VARIATION[station]
+
+# Fixed oblique corridor, not target tracking. Cross the center then angle
+# uphill toward the approach; standing outside that swept body stays safe.
+static func deer_lane(station: int, t: float) -> Vector2:
+	var d: float = CROSSINGS[station]
+	var side := 1.0 if station%2==0 else -1.0
+	return Vector2(center(d)+side*lerpf(-2.40,2.40,t),d+lerpf(1.35,-1.18,t))
 
 static func section(d: float) -> int:
 	return 0 if d < FOREST else (1 if d < STORM else 2)

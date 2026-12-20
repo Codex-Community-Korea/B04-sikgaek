@@ -8,13 +8,28 @@ const SHOULDER_OFFSET := 0.28
 const HIKER_LANE := 0.53
 const APPROACH_SPEED := 2.00
 const PASS_SPEED := 1.74
-const WINDOWS := [Vector2(13.0,28.0),Vector2(53.0,67.0),Vector2(68.0,80.0)]
-const OUTFITS := [Color("407f78"), Color("a87d48"), Color("625b8d")]
+const WINDOWS := [Vector2(13.0,28.0),Vector2(43.624,44.296),Vector2(53.0,67.0),Vector2(68.0,80.0)]
+const PROFILES := [0,3,1,2]
+const EARLY_WOODS_PROFILE := 3
+const WOODS_CUE_END_M := 46.40
+const OUTFITS := [Color("407f78"), Color("a87d48"), Color("625b8d"), Color("5e803f")]
 const PASS_SIDE_MIN := 0.64
+const QUEUE_SPACING := 1.04
+const QUEUE_WAKE_S := 0.75
 enum State { ABSENT, APPROACH, WAIT, PASSING, CLEAR, PAUSED_AT_TURNOUT }
 
 var route
 var actor = WalkerRig.new()
+var chatter = preload("res://player/trail/hiker_chatter.gd").new()
+var queue_actor = WalkerRig.new()
+var queue_m := 0.0
+var queue_lateral := 0.0
+var queue_gait := 0.0
+var queue_clock := 0.0
+var queue_wait_age := 0.0
+var queue_fidget := 0.0
+var queue_passes := 0
+var queue_crossed := false
 var signal_mark := MeshInstance3D.new()
 var turnout_marks: Array[MeshInstance3D] = []
 var bays: Array[Dictionary] = []
@@ -88,11 +103,14 @@ func setup(course, player):
 				piece.material_override = mat
 				coat_materials.append(mat)
 				coat_colors.append(shade)
+	setup_queue_actor()
+	add_child(chatter)
+	chatter.setup(get_parent())
 	build_signal_marker()
 	for window: Vector2 in WINDOWS:
 		var bay := discover_bay(window,player)
 		if not bay.is_empty():
-			bay.profile = WINDOWS.find(window)
+			bay.profile = PROFILES[WINDOWS.find(window)]
 			bays.append(bay)
 			turnout_marks.append(build_turnout_mark(bay))
 	print("Courtesy bays verified against route reach geometry: ",bays.size())
@@ -100,6 +118,76 @@ func setup(course, player):
 		var playtest = load("res://player/trail/courtesy_playtest.gd").new()
 		add_child(playtest)
 		playtest.call_deferred("setup",self,player)
+
+func setup_queue_actor() -> void:
+	queue_actor.name = "TrailingHiker"
+	add_child(queue_actor)
+	for piece in queue_actor.find_children("*","MeshInstance3D",true,false):
+		piece.layers = 1
+		if piece.material_override is StandardMaterial3D:
+			var shade: Color = piece.material_override.albedo_color
+			if shade.r>0.45 and shade.r>shade.g*1.6 and shade.r>shade.b*1.65:
+				var cloth: StandardMaterial3D = piece.material_override.duplicate()
+				cloth.albedo_color = shade.lerp(Color("ad6833"),0.85)
+				piece.material_override = cloth
+	var cap := MeshInstance3D.new()
+	var cap_mesh := SphereMesh.new()
+	cap_mesh.radius = 0.14
+	cap_mesh.height = 0.16
+	cap_mesh.radial_segments = 12
+	cap_mesh.rings = 6
+	cap.mesh = cap_mesh
+	var dyed := StandardMaterial3D.new()
+	dyed.albedo_color = Color("c49b42")
+	dyed.roughness = 0.88
+	cap.material_override = dyed
+	queue_actor.body.add_child(cap)
+	cap.position = Vector3(0,0.745,0.015)
+	queue_actor.hide()
+
+func reset_queue() -> void:
+	queue_actor.hide()
+	queue_wait_age = 0.0
+	queue_fidget = 0.0
+	queue_lateral = 0.0
+	queue_gait = 0.0
+	queue_clock = 0.0
+	queue_crossed = false
+
+func tick_queue(delta: float, player, player_m: float, bay: Dictionary, passing_lane: float) -> void:
+	# The rough single-file section can build an actual queue, not a timer penalty.
+	if bay.profile!=0:
+		return
+	var grounded_wait: bool = state==State.WAIT and absf(bay.meters-player_m)<3.8 and not player.holding and not player.stumble and player.phase==player.Phase.READY and player.contacts[0].supported and player.contacts[1].supported
+	queue_wait_age = queue_wait_age+delta if grounded_wait else 0.0
+	if not queue_actor.visible:
+		if queue_wait_age<QUEUE_WAKE_S:
+			return
+		queue_m = maxf(0.0,meters-2.70)
+		queue_actor.show()
+	var passing: bool = state in [State.PASSING,State.CLEAR]
+	var desired_lane: float = passing_lane if passing and queue_m>bay.meters-3.25 else 0.0
+	queue_lateral = move_toward(queue_lateral,desired_lane,1.0*delta)
+	var leave_space: float = meters-QUEUE_SPACING
+	if passing and absf(queue_m-player_m)<1.3:
+		var player_offset: float = player.pelvis.x-Route.center(player_m)
+		if absf(queue_lateral-player_offset)<0.58 and queue_m<player_m:
+			leave_space = minf(leave_space,player_m-0.89)
+	var old_m := queue_m
+	queue_m = move_toward(queue_m,maxf(queue_m,leave_space),delta*1.67)
+	var speed := (queue_m-old_m)/maxf(0.001,delta)
+	queue_gait = move_toward(queue_gait,clampf(speed,0.0,1.0),delta*4.4)
+	queue_clock += (queue_m-old_m)*TAU/0.96
+	var stopped := grounded_wait and speed<0.08
+	var age := queue_wait_age-1.72
+	queue_fidget = sin(PI*clampf(age/0.68,0.0,1.0)) if stopped else 0.0
+	queue_actor.sway = queue_fidget*0.53
+	var look := 0.18*queue_fidget
+	var facing := Basis(Vector3.UP,-Route.heading(queue_m)+look)
+	plant_hiker(queue_actor,queue_m,queue_lateral,queue_clock,queue_gait,delta,facing,queue_fidget)
+	if passing and queue_m>player_m+1.40 and not queue_crossed:
+		queue_crossed = true
+		queue_passes += 1
 
 func setup_pressure():
 	comfort_view = comfort_view or "--quiet-hiker-view" in OS.get_cmdline_user_args()
@@ -248,6 +336,9 @@ func discover_bay(window: Vector2,player) -> Dictionary:
 	return best
 
 func reset():
+	reset_queue()
+	chatter.reset_encounter(true)
+	queue_passes = 0
 	brush_done = false
 	brush_count = 0
 	brush_time = 0.0
@@ -271,6 +362,7 @@ func reset():
 
 func set_survey(active: bool):
 	if active:
+		chatter.panel.hide()
 		clear_pressure(true)
 	visible = not active and state!=State.ABSENT
 
@@ -319,18 +411,19 @@ func proactive_lane(player, bay: Dictionary, player_m: float) -> float:
 	return 0.0
 func tick(delta: float, player, player_m: float):
 	if bay_cursor>=bays.size() or not player.initialized or player.complete:
+		chatter.tick(delta)
 		clear_pressure(true)
 		hide()
 		return
 	var bay: Dictionary = bays[bay_cursor]
 	if state==State.ABSENT:
-		var lead: float = [9.1,5.3,4.4][bay.profile]
+		var lead: float = [9.1,5.3,4.4,6.0][bay.profile]
 		if player_m<bay.meters-lead:
 			return
 		if player_m>bay.meters+2.0:
 			bay_cursor+=1
 			return
-		meters = maxf(0.0,player_m-5.8)
+		meters = maxf(0.0,player_m-(4.60 if bay.profile==EARLY_WOODS_PROFILE else 5.8))
 		lateral = 0.0
 		gait = 0.0
 		active_lane = 0.0
@@ -340,6 +433,7 @@ func tick(delta: float, player, player_m: float):
 		brush_done = false
 		brush_time = 0.0
 		brush_strength = 0.0
+		chatter.reset_encounter()
 		gesture_done = false
 		gesture_time = 0.0
 		gesture_weight = 0.0
@@ -358,7 +452,7 @@ func tick(delta: float, player, player_m: float):
 		State.APPROACH,State.WAIT:
 			if gap>wait_gap+0.03:
 				state = State.APPROACH
-				var pace: float = lerpf(1.02,APPROACH_SPEED,smoothstep(WAIT_GAP,4.55,gap))*[1.0,1.13,0.93][bay.profile]
+				var pace: float = lerpf(1.02,APPROACH_SPEED,smoothstep(WAIT_GAP,4.55,gap))*[1.0,1.13,0.93,1.06][bay.profile]
 				# A closer check-in uses a careful half-step, never a lunge.
 				if wait_gap<WAIT_GAP and gap<WAIT_GAP+0.12:
 					pace = 0.66
@@ -367,7 +461,7 @@ func tick(delta: float, player, player_m: float):
 				state = State.WAIT
 				checked_lane_wait = maxf(0.0,checked_lane_wait-delta)
 				if yielded:
-					active_lane = -bay.side*HIKER_LANE
+					active_lane = -bay.side*(0.68 if bay.profile==EARLY_WOODS_PROFILE else HIKER_LANE)
 					state = State.PASSING
 					clear_pressure(true)
 				elif checked_lane_wait<=0.0:
@@ -419,12 +513,12 @@ func tick(delta: float, player, player_m: float):
 		var nearness := 1.0-smoothstep(WAIT_GAP,4.9,actual_gap)
 		var target := 0.58*nearness if state==State.WAIT else minf(1.0,nearness*(0.76+0.31*closing_speed/APPROACH_SPEED))
 		set_pressure(lerpf(pressure,target,1.0-exp(-4.0*delta)),comfort_view or player.camera_roll<=0.02)
-	if not mute_approach and not player.stumble and speed>0.12 and floori(clock/PI)>floori(previous_clock/PI):
+	if not mute_approach and not player.stumble and (bay.profile!=EARLY_WOODS_PROFILE or player_m<WOODS_CUE_END_M) and speed>0.12 and floori(clock/PI)>floori(previous_clock/PI):
 		var source: AudioStreamPlayer3D = foot_audio[posmod(floori(clock/PI),2)]
 		source.global_position = Route.slope(Vector2(Route.center(meters)+lateral,meters))
 		source.pitch_scale = 0.90 if source==foot_audio[0] else 1.02
 		source.play()
-	var close := actual_gap<4.10 and actual_gap>0.40 and state in [State.APPROACH,State.WAIT]
+	var close: bool = (bay.profile!=EARLY_WOODS_PROFILE or player_m<WOODS_CUE_END_M) and actual_gap<4.10 and actual_gap>0.40 and state in [State.APPROACH,State.WAIT]
 	var turnout_valid := close and absf(bay.meters-player_m)<4.0
 	signal_mark.visible = close
 	show_turnout(bay_cursor if turnout_valid else -1)
@@ -452,8 +546,20 @@ func tick(delta: float, player, player_m: float):
 		var touch := smoothstep(0.0,0.16,brush_time)*(1.0-smoothstep(0.22,0.47,brush_time))
 		brush_strength = touch if checkin and state==State.WAIT and actual_gap<0.79 else 0.0
 	pose(delta)
+	tick_queue(delta,player,player_m,bay,passing_lane)
+	chatter.tick(delta)
+	if not player.stumble:
+		if turnout_valid and state==State.WAIT:
+			if queue_actor.visible and meters-queue_m <= QUEUE_SPACING+0.12:
+				chatter.try_event("queue",queue_actor.body,bay.profile)
+			elif bay.profile!=0 or (gesture_done and gesture_time>5.3):
+				chatter.try_event("wait",actor.body,bay.profile)
+		elif state==State.PASSING and absf(actual_gap)<2.0:
+			chatter.try_event("pass",actor.body,bay.profile)
 
 func retire():
+	reset_queue()
+	chatter.reset_encounter()
 	clear_pressure(true)
 	state = State.ABSENT
 	bay_cursor += 1
@@ -463,29 +569,33 @@ func nearby() -> bool:
 	return visible and signal_mark.visible
 
 func pose(delta: float):
-	var path_x := Route.center(meters)+lateral
-	var base := Route.slope(Vector2(path_x,meters))
 	var facing := Basis(Vector3.UP,-Route.heading(meters))
+	var hip := plant_hiker(actor,meters,lateral,clock,gait,delta,facing)
+	show_bay_with_hand(facing,hip)
+	brush_shoulder(facing,hip)
+	signal_mark.global_position = hip+Vector3.UP*0.89
+
+func plant_hiker(walker_rig, progress: float, side: float, cycle: float, stride: float, delta: float, facing: Basis, dip := 0.0) -> Vector3:
+	var path_x := Route.center(progress)+side
+	var base := Route.slope(Vector2(path_x,progress))
 	var feet: Array[Vector3] = []
 	var swing := Vector2.ZERO
 	for foot in 2:
-		var angle := clock+foot*PI
-		var lift := maxf(0.0,sin(angle))*gait
-		var p := base+facing*Vector3((foot*2-1)*0.137,0,cos(angle)*gait*0.23)
+		var angle := cycle+foot*PI
+		var lift := maxf(0.0,sin(angle))*stride
+		var p := base+facing*Vector3((foot*2-1)*0.137,0,cos(angle)*stride*0.23)
 		var ground: Dictionary = route.pick(p+Vector3.UP*0.75,Vector3.DOWN)
 		var height := Route.height(-p.z)-Route.BED_DEPTH
 		if not ground.is_empty() and route.stones[ground.index].kind!=Route.BLOCK:
 			height = ground.point.y
-		p.y = height+lift*0.12
+		p.y = height+lift*0.12+(0.045*dip if foot==1 else 0.0)
 		feet.append(p)
 		swing[foot] = lift*0.5
-	var hip := (feet[0]+feet[1])*0.5+Vector3.UP*(0.89+0.018*absf(sin(clock))*gait)
+	var hip := (feet[0]+feet[1])*0.5+Vector3.UP*(0.89+0.018*absf(sin(cycle))*stride-0.026*dip)
 	for foot in 2:
-		hip.y = minf(hip.y,actor.max_hip_y(hip,feet[foot],foot,facing))
-	actor.pose(hip,feet,facing,delta,swing,0)
-	show_bay_with_hand(facing,hip)
-	brush_shoulder(facing,hip)
-	signal_mark.global_position = hip+Vector3.UP*0.89
+		hip.y = minf(hip.y,walker_rig.max_hip_y(hip,feet[foot],foot,facing))
+	walker_rig.pose(hip,feet,facing,delta,swing,dip)
+	return hip
 
 func brush_shoulder(facing: Basis, hip: Vector3):
 	if brush_strength<=0.001:

@@ -52,6 +52,7 @@ var fall := 0.0
 var sway := 0.0
 var balance_direction := 0.0
 var brace_pulse := 0.0
+var rear_counter_lean := 0.0
 var brush_lift := 0.0
 var brush_answer := 0.0
 var brush_side := 0.0
@@ -155,6 +156,7 @@ func reset_pose():
 	flex = 0.0
 	strain = 0.0
 	lean = 0.0
+	rear_counter_lean = 0.0
 	balance_direction = 0.0
 	brace_pulse = 0.0
 	brush_lift = 0.0
@@ -284,7 +286,9 @@ func pose(pelvis: Vector3, feet: Array[Vector3], facing: Basis, delta: float, sw
 	balance_wrists = lerpf(balance_wrists,balance_arms,1.0-exp(-6.5*delta))
 	if recovering:
 		balance_side = lerpf(balance_side,balance_direction,1.0-exp(-20.0*delta))
-	var chest := facing * Basis.from_euler(Vector3(-0.125-flex*0.115-balance*0.065-strain*0.11,-twist,lean-sway*0.24+balance_side*balance_arms*0.16))
+	var ordinary_roll := lean-sway*0.24+balance_side*balance_arms*0.16
+	var chest_roll := lerpf(ordinary_roll,rear_counter_lean,smoothstep(0.04,0.24,absf(rear_counter_lean)))
+	var chest := facing * Basis.from_euler(Vector3(-0.125-flex*0.115-balance*0.065-strain*0.11,-twist,chest_roll))
 	# Shoulder turns away first; the opposite sleeve follows as they catch themselves.
 	var shoulder_check := brush_side*(0.19*brush_lift-0.09*brush_answer)
 	chest *= Basis.from_euler(Vector3(-0.90*absf(fall)-0.13*brush_lift-0.13*storm_brace,shoulder_check,-0.84*fall-0.12*shoulder_check))
@@ -322,9 +326,12 @@ func pose_arm(i: int, side: int, chest: Basis, facing: Basis, pelvis: Vector3, l
 	var outside := clampf(0.5+0.5*balance_side*side,0.0,1.0)
 	upper += Vector3(side*balance_arms*(0.12+0.37*outside),balance_arms*(0.075+0.23*outside),-0.045*balance_arms)
 	lower += Vector3(side*balance_wrists*(0.055+0.25*outside),balance_wrists*(0.15-0.10*outside),-0.04*balance_wrists)
-	var brace := smoothstep(0.03,0.67,absf(fall))
-	upper += Vector3(side*0.34*brace,0.18*brace,-0.10*brace)
-	lower += Vector3(side*0.19*brace,-0.14*brace,-0.10*brace)
+	# Loss of support: the low-side palm braces, the far arm protects the face.
+	# 'fall' is signed authored motion, not a second impact or a physics input.
+	var fall_amount := absf(fall)
+	var near_ground := side*fall>0.0
+	var fall_brace := smoothstep(0.015,0.24,fall_amount)
+	var settle_brace := smoothstep(0.74,1.0,fall_amount)
 	# Keep linked arms; move the leading glove up and forward, then let the
 	# far glove catch up lower. Hands briefly turn out with the palm upright.
 	var first := side*brush_side>0.0
@@ -337,6 +344,13 @@ func pose_arm(i: int, side: int, chest: Basis, facing: Basis, pelvis: Vector3, l
 	# Two grounded boots: tuck the arms in low rather than flailing.
 	upper = upper.lerp(Vector3(side*0.047,-0.28,-0.070),storm_brace)
 	lower = lower.lerp(Vector3(-side*0.092,-0.115,-0.218),storm_brace)
+	if fall_brace>0.0:
+		var brace_upper := Vector3(side*0.66,-0.28,-0.31) if near_ground else Vector3(side*0.34,-0.04,-0.52)
+		var brace_lower := Vector3(side*0.34,-0.68,-0.51) if near_ground else Vector3(-side*0.40,0.52,-0.49)
+		brace_upper = brace_upper.lerp(Vector3(side*0.25,-0.37,-0.31),settle_brace*0.72)
+		brace_lower = brace_lower.lerp(Vector3(-side*0.11,-0.42,-0.41),settle_brace*0.62)
+		upper = upper.lerp(brace_upper,fall_brace)
+		lower = lower.lerp(brace_lower,fall_brace)
 	var elbow := shoulder + facing * upper.normalized()*0.30
 	var wrist := elbow + facing * lower.normalized()*0.28
 	var arm = arms[i]
@@ -344,6 +358,8 @@ func pose_arm(i: int, side: int, chest: Basis, facing: Basis, pelvis: Vector3, l
 	segment(arm[1],elbow,wrist,facing.x)
 	var glove := Vector3(-0.62+lift*0.21+reach*0.13,side*(0.29-0.18*balance),side*(0.5-0.24*balance))
 	glove = glove.lerp(Vector3(0.72 if first else 0.49,-side*0.24,side*0.94),catch_weight)
+	var brace_glove := Vector3(-1.0,-side*0.21,side*0.26) if near_ground else Vector3(0.37,side*0.45,side*0.54)
+	glove = glove.lerp(brace_glove,fall_brace)
 	arm[2].global_transform = Transform3D(facing*Basis.from_euler(glove),wrist)
 	arm[3].global_position = elbow
 	arm[4].global_position = wrist
