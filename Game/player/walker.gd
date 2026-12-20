@@ -4,6 +4,7 @@ signal foot_landed(foot: int, position: Vector3, normal: Vector3, supported: boo
 
 const STANDING_HEIGHT := 0.967
 const StepSounds = preload("res://player/step_sound.gd")
+const Boots = preload("res://player/boot_contact_bank.gd")
 
 enum Phase { READY, LOAD, SWING, TRANSFER }
 @export_flags_3d_physics var ground_mask := 1
@@ -37,8 +38,9 @@ var need_target := true
 var floor_height := 0.0
 var start_floor := 0.0
 var impact_count := 0
-var forest_impacts: Array[AudioStreamPlayer3D] = []
+var contact_voices: Array[AudioStreamPlayer3D] = []
 var last_landing_audio := ""
+var last_landing_family := ""
 var pending := 0
 var precise := false
 var locked: Dictionary = {}
@@ -53,18 +55,20 @@ func _ready():
 	spawn = global_transform
 	facing = spawn.basis.orthonormalized()
 	impact.stream = StepSounds.make_sound()
-	StepSounds.prepare_forest_bank()
-	for i in 2:
+	Boots.prepare()
+	for i in 4:
 		var voice := AudioStreamPlayer3D.new()
-		voice.name = "ForestContact"+str(i)
+		voice.name = "BootContact"+str(i)
+		voice.unit_size = 1.62
+		voice.max_distance = 12.0
 		add_child(voice)
-		forest_impacts.append(voice)
+		contact_voices.append(voice)
 
 func _exit_tree():
 	if is_instance_valid(impact):
 		impact.stop()
 		impact.stream = null
-	for voice in forest_impacts:
+	for voice in contact_voices:
 		if is_instance_valid(voice):
 			voice.stop()
 			voice.stream = null
@@ -83,7 +87,8 @@ func reset():
 	locked = {}
 	impact.stop()
 	last_landing_audio = ""
-	for voice in forest_impacts:
+	last_landing_family = ""
+	for voice in contact_voices:
 		voice.stop()
 	rig.reset_pose()
 
@@ -249,17 +254,28 @@ func _absorption(t: float) -> float:
 
 func play_landing_contact():
 	impact.global_position = locked.position
-	var is_forest: bool = locked.get("sound_surface","")=="forest"
-	var stream: AudioStreamWAV = StepSounds.forest_step(impact_count) if is_forest else null
+	# The old 'forest' tag identifies loose/soft stony tread, not an audio asset.
+	var on_gravel: bool = locked.get("sound_surface","")=="forest"
+	var wet_stone: bool = locked.get("wet",false)
+	var stream: AudioStreamWAV = Boots.sample(on_gravel,impact_count)
+	last_landing_family = ("gravel" if on_gravel else "stone") if stream else "fallback_rock"
 	last_landing_audio = stream.resource_path if stream else "procedural_rock"
-	var player_audio: AudioStreamPlayer3D = impact
-	if stream:
-		player_audio = forest_impacts[posmod(impact_count,forest_impacts.size())]
-		player_audio.stream = stream
-		player_audio.global_position = locked.position
-		player_audio.volume_db = StepSounds.forest_volume_db(impact_count)
+	var voice: AudioStreamPlayer3D = impact
+	if stream and not contact_voices.is_empty():
+		var first := posmod(impact_count,contact_voices.size())
+		voice = contact_voices[first]
+		# A new foot should not cut the end of the previous contact.
+		for i in contact_voices.size():
+			var option := contact_voices[(first+i)%contact_voices.size()]
+			if not option.playing:
+				voice = option
+				break
+		voice.stream = stream
+		voice.global_position = locked.position
+		voice.pitch_scale = Boots.pitch(impact_count,wet_stone)
+		voice.volume_db = Boots.gain(impact_count,on_gravel,wet_stone)
 	if DisplayServer.get_name()!="headless":
-		player_audio.play()
+		voice.play()
 
 func _advance(delta: float):
 	elapsed += delta

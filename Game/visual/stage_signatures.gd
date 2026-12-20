@@ -154,7 +154,8 @@ func _wind_visual(delta: float, events) -> void:
 				target=maxf(target,(1.0-smoothstep(0.24,1.6,arriving))*0.31)
 	wind_tip=lerpf(wind_tip,target,1.0-exp(-(9.0 if target>wind_tip else 5.4)*delta))
 	if side!=0.0:
-		signed_wind=lerpf(signed_wind,side,1.0-exp(-13.0*delta))
+		# Reverse the *travel*, never ease through frames moving against a new warning.
+		signed_wind=side
 	if d<Course.STORM-2.5 or d>=Course.STAIRS:
 		wind_tip=0.0
 	wind_alpha=wind_tip
@@ -182,7 +183,7 @@ func _wind_visual(delta: float, events) -> void:
 		var leave_center:=smoothstep(0.39,0.71,absf(x))
 		var fade_edge:=smoothstep(0.0,0.12,u)*(1.0-smoothstep(0.86,1.0,u))
 		var scale:=Vector3(1,1,1)*(0.28+wind_alpha*0.92)*fade_edge*leave_center*(0.56+0.73*fposmod(float(i)*0.37,1.0))
-		var tilt:=Basis.from_euler(Vector3(i*0.17+u*5.0,0.19*sin(i),-0.18*travel+sin(u*TAU+i)*0.23))
+		var tilt:=Basis.from_euler(Vector3(i*0.17+u*5.0,(PI if travel<0.0 else 0.0)+0.19*sin(i),-0.18*travel+sin(u*TAU+i)*0.23))
 		particles.set_instance_transform(i,Transform3D(tilt.scaled(scale),Vector3(x,y,z)))
 func _build_stone_gate(verge: Node3D) -> void:
 	if trail.path.outcrop_mesh==null:

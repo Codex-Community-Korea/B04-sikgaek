@@ -1,7 +1,7 @@
 extends RefCounted
 # Preserve the original skin and native in-place clips; terrain owns motion.
 const RIM = preload("res://visual/water_deer_rim.gdshader")
-const MODEL := {1:"res://assets/wildlife/Boar.glb",2:"res://assets/wildlife/TrailSnake.glb"}
+const MODEL := {1:"res://assets/wildlife/Boar.glb"}
 const CLIPS := {1:[&"Idle",&"Sniff",&"Run",&"Charge"],2:[&"Coiled",&"CoilUp",&"Slither"]}
 var models: Dictionary = {}
 var players: Dictionary = {}
@@ -67,7 +67,7 @@ func update(species: int, phase: int, progress: float) -> void:
 	models[species].show()
 	var clip: StringName
 	if species==1:
-		clip=&"Idle" if phase==0 else (&"Sniff" if phase==1 else (&"Charge" if progress<0.75 else &"Run"))
+		clip=&"Idle" if phase==0 else (&"Sniff" if phase==1 else &"Charge")
 	else:
 		clip=&"Coiled" if phase==0 else (&"CoilUp" if phase==1 or progress in [0.0,1.0] else &"Slither")
 	var player: AnimationPlayer=players[species]

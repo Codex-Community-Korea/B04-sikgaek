@@ -1,8 +1,9 @@
 extends Node
 
-const STAGE_M := [21.9,43.3,77.6,101.5]
-const STAGE_KEYS := [KEY_1,KEY_2,KEY_3,KEY_4]
-const STAGE_NAMES := ["1 · 좁은 길", "2 · 고라니", "3 · 소나기·돌풍", "4 · 돌계단"]
+const Course = preload("res://route.gd")
+const STAGE_M := [21.9,43.3,77.6,101.5,Course.FINISH-Course.SPACING]
+const STAGE_KEYS := [KEY_1,KEY_2,KEY_3,KEY_4,KEY_5]
+const STAGE_NAMES := ["1 · 좁은 길", "2 · 고라니", "3 · 소나기·돌풍", "4 · 돌계단", "5 · 하산문"]
 var last_stage := -1
 
 
@@ -27,7 +28,7 @@ func setup(owner_hiker, player):
 	panel.add_child(overlay)
 	overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	launch = Button.new()
-	launch.text = "등산객 양보 테스트 시작"
+	launch.text = "뒤쪽 등산객 부르기"
 	launch.focus_mode = Control.FOCUS_NONE
 	overlay.add_child(launch)
 	launch.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
@@ -135,6 +136,8 @@ func prepare_stage(stage: int):
 			continue
 		stage_pose(held,support,aim_hit,moving)
 		last_stage = stage
+		if STAGE_KEYS[stage]==KEY_5:
+			scene_root.intro = 1.25
 		var stage_cues = scene_root.get_node_or_null("HUD/StageCues")
 		if stage_cues != null and stage_cues.has_method("preview_stage"):
 			stage_cues.preview_stage(stage)
@@ -144,19 +147,7 @@ func prepare_stage(stage: int):
 
 func prepare():
 	close_menu()
-	if hiker.bays.is_empty():
-		push_warning("No real hiker yield bay is reachable in this route.")
-		return
-	var bay: Dictionary = hiker.bays[0]
-	var held: Dictionary = hiker.stone_contact(bay.lifted,walker)
-	var support: Dictionary = hiker.stone_contact(bay.support,walker)
-	var aim_hit: Dictionary = hiker.stone_contact(bay.index,walker)
-	if not held.get("supported",false) or not support.get("supported",false) or not aim_hit.get("supported",false):
-		push_warning("Current route no longer supports the hiker test contacts.")
-		return
-	last_stage = -1
-	stage_pose(held,support,aim_hit,0 if bay.step%2 else 1)
-	print("Courtesy playtest staged: ",bay.meters,"m; next foot ", "Q" if walker.next==0 else "E", ". Stop and wait behind you; step onto the marked side rock.")
+	hiker.request_group()
 
 func stage_pose(held: Dictionary,support: Dictionary,aim_hit: Dictionary,moving: int):
 	walker.reset()
@@ -196,4 +187,3 @@ func stage_pose(held: Dictionary,support: Dictionary,aim_hit: Dictionary,moving:
 	hiker.reset()
 	if DisplayServer.get_name()!="headless":
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
-

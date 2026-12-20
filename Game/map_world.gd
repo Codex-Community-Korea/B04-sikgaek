@@ -18,10 +18,70 @@ var wildlife_occupied_stone := -1
 var wildlife_anchor := Vector3.INF
 var rain = CPUParticles3D.new()
 var rain_surface := StandardMaterial3D.new()
+var signed_storm_rain := 0.0
 var crossing = -1
 var elapsed = 0.0
+var wildlife_seed := 0
+var wildlife_roster: Dictionary = {}
+var wildlife_seen: Dictionary = {}
+
+func reset_wildlife_schedule(seed_value: int = -1) -> void:
+	wildlife_seed = seed_value if seed_value>=0 else int(randi())
+	wildlife_roster.clear()
+	wildlife_seen.clear()
+	crossing = -1
+	elapsed = 0.0
+	# The path verifier retains its authored three sites; a positive test seed
+	# exercises the same five-slot profile as ordinary play, without variance.
+	if seed_value<0 and "--verify" in OS.get_cmdline_user_args():
+		return
+	var rng := RandomNumberGenerator.new()
+	rng.seed = wildlife_seed
+	for i: int in [0,2,3,4,5]:
+		var fixed := i<4
+		var nominal: float = Course.CROSSINGS[i] if fixed else (54.65 if i==4 else 64.35)
+		var kind: int = Course.wildlife_kind(i) if fixed else (Course.BOAR if rng.randf()<0.40 else Course.DEER)
+		var side := (-1 if i%2==0 else 1) if fixed and kind==Course.DEER else (1 if fixed or rng.randf()<0.5 else -1)
+		var distance := nominal+rng.randf_range(-0.26,0.26)
+		wildlife_roster[i] = {"distance":distance,"kind":kind,"side":side}
+
+func wildlife_kind_at(i: int) -> int:
+	if wildlife_roster.has(i):
+		return wildlife_roster[i].kind
+	return Course.wildlife_kind(i) if i>=0 and i<Course.CROSSINGS.size() else -1
+
+func wildlife_distance_at(i: int) -> float:
+	if wildlife_roster.has(i):
+		return wildlife_roster[i].distance
+	return Course.CROSSINGS[i] if i>=0 and i<Course.CROSSINGS.size() else -1.0
+
+func wildlife_side_at(i: int) -> int:
+	if wildlife_roster.has(i):
+		return wildlife_roster[i].side
+	return -1 if wildlife_kind_at(i)==Course.DEER and i%2==0 else 1
+
+func wildlife_warning_at(i: int) -> float:
+	return 1.02 if wildlife_kind_at(i)==Course.BOAR else (Course.wildlife_warning(i) if i<Course.CROSSINGS.size() else 0.90)
+
+func wildlife_traverse_at(i: int) -> float:
+	return 1.43 if wildlife_kind_at(i)==Course.BOAR else Course.DEER_TRAVERSE
+
+func wildlife_deer_lane(i: int,t:float) -> Vector2:
+	if not wildlife_roster.has(i):
+		return Course.deer_lane(i,t)
+	var d := wildlife_distance_at(i)
+	return Vector2(Course.center(d)+wildlife_side_at(i)*lerpf(2.40,-2.40,t),d+lerpf(1.35,-1.18,t))
+
+func wildlife_boar_center(i: int) -> Vector3:
+	if i==2:
+		return animal_stone(Course.BOAR_CENTER_STONE)
+	var j := clampi(roundi(wildlife_distance_at(i)/Course.SPACING),0,path.steps.size()-1)
+	return animal_stone(path.steps[j])
 
 func build_map():
+	if has_signal("restart_requested"):
+		connect("restart_requested",reset_wildlife_schedule)
+	reset_wildlife_schedule()
 	path.build(self)
 	preload("res://visual/scanned_moss.gd").bind_tread_material(path)
 	var earth = MeshInstance3D.new()
@@ -139,18 +199,13 @@ func build_scenery():
 				block(deer,Vector3(0.27*end,0.26,0.09*side),Vector3(0.075,0.53,0.075),"673a28")
 	deer_nodes = deer.get_children()
 	wildlife_variants.attach(deer)
-	var goal = Course.slope(Vector2(Course.center(Course.FINISH),Course.FINISH+0.85))
-	block(self,goal+Vector3.DOWN*0.12,Vector3(3.6,0.3,1.65),"c8b99a")
-	for side in [-1,1]:
-		block(self,goal+Vector3(1.45*side,1.3,0),Vector3(0.14,3,0.14),"594330")
-	block(self,goal+Vector3.UP*2.55,Vector3(3.2,0.55,0.16),"185547")
-	var sign = Label3D.new()
-	sign.text = "하산 완료"
-	sign.position = goal+Vector3(0,2.55,0.1)
-	sign.font_size = 64
-	add_child(sign)
+	var gate = preload("res://visual/hanok_gate.gd").new()
+	gate.name = "HanokGate"
+	gate.position = Course.slope(Vector2(Course.center(Course.GATE_DISTANCE),Course.GATE_DISTANCE))
+	add_child(gate)
 	rain.amount = 1500
-	rain.lifetime = 0.7
+	rain.lifetime = 0.64
+	rain.preprocess = 0.18
 	rain.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
 	rain.emission_box_extents = Vector3(6,1,6)
 	rain.gravity = Vector3.ZERO
@@ -159,7 +214,9 @@ func build_scenery():
 	rain.initial_velocity_max = 13
 	rain.particle_flag_align_y = true
 	var drop = BoxMesh.new()
-	drop.size = Vector3(0.006,0.24,0.006)
+	drop.size = Vector3(0.009,0.29,0.009)
+	rain.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	rain_surface.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
 	rain_surface.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	rain_surface.albedo_color = Color(0.75,0.9,1,0.58)
 	drop.material = rain_surface
@@ -171,66 +228,55 @@ func animal_stone(id: int) -> Vector3:
 	var stone = path.stones[id]
 	return path.top_at(stone,stone.point)
 
-func wildlife_entry(station: int) -> Vector3:
-	var species := Course.wildlife_kind(station)
-	if species==Course.BOAR:
-		var p := animal_stone(Course.BOAR_CENTER_STONE)
-		return Course.slope(Vector2(p.x+1.37,-p.z+1.45))
-	if species==Course.SNAKE:
-		var p := animal_stone(Course.SNAKE_EDGE_STONE)
-		return p+Vector3(-0.38,-0.09,0.10)
-	return Course.slope(Course.deer_lane(station,0.0))
+func boar_lane(progress: float, stone: Vector3, side: int = 1) -> Vector2:
+	# One committed diagonal traverse; the silhouette and heading never reverse.
+	return Vector2(stone.x+side*lerpf(1.37,-1.47,progress),-stone.z+lerpf(1.45,-1.32,progress))
 
-func boar_lane(progress: float, stone: Vector3) -> Vector2:
-	var lead := smoothstep(0.0,0.42,progress)
-	var peel := smoothstep(0.68,1.0,progress)
-	return Vector2(stone.x+1.37*(1.0-lead)+1.42*peel,-stone.z+lerpf(1.45,0.03,progress))
+func wildlife_entry(station: int) -> Vector3:
+	if wildlife_kind_at(station)==Course.BOAR:
+		return Course.slope(boar_lane(0.0,wildlife_boar_center(station),wildlife_side_at(station)))
+	return Course.slope(wildlife_deer_lane(station,0.0))
 
 func show_boar(progress: float):
-	var center := animal_stone(Course.BOAR_CENTER_STONE)
-	var here := boar_lane(progress,center)
-	var direction := boar_lane(minf(progress+0.012,1.0),center)-boar_lane(maxf(progress-0.012,0.0),center)
+	var center := wildlife_boar_center(crossing)
+	var side := wildlife_side_at(crossing)
+	var direction := boar_lane(1.0,center,side)-boar_lane(0.0,center,side)
 	deer.rotation.y = atan2(direction.y,direction.x)
-	var floor := Course.slope(here)
+	var floor := Course.slope(boar_lane(progress,center,side))
 	var picked: Dictionary = path.pick(floor+Vector3.UP*1.3,Vector3.DOWN)
 	deer.position = picked.get("point",floor)
-	if progress>0.35 and progress<0.72:
-		wildlife_occupied_stone = Course.BOAR_CENTER_STONE
-
-func show_snake(progress: float):
-	var center := animal_stone(Course.SNAKE_EDGE_STONE)
-	var drift := -0.38*(1.0-smoothstep(0.03,0.24,progress))-0.50*smoothstep(0.76,1.0,progress)
-	deer.rotation.y = 0.12 if progress<0.75 else PI
-	deer.position = center+Vector3(drift,lerpf(-0.08,0.018,1.0-clampf(absf(drift)/0.32,0.0,1.0)),0.04)
-	if progress>=0.21 and progress<=0.78:
-		wildlife_occupied_stone = Course.SNAKE_EDGE_STONE
 
 func update_events(delta, previous, focus):
-	for i in Course.CROSSINGS.size():
-		var trigger = Course.CROSSINGS[i]-3.2
-		if previous < trigger and distance_m >= trigger and wildlife_variants.available(Course.wildlife_kind(i)):
-			crossing = i
-			elapsed = 0.0
+	var just_armed := false
+	if crossing<0:
+		for i: int in [0,4,2,5,3]:
+			var trigger := wildlife_distance_at(i)-3.2
+			var kind := wildlife_kind_at(i)
+			if not wildlife_seen.has(i) and kind in [Course.DEER,Course.BOAR] and previous<trigger and distance_m>=trigger and wildlife_variants.available(kind):
+				crossing = i
+				wildlife_seen[i] = true
+				just_armed = true
+				elapsed = 0.0
+				break
 	var warning := Course.DEER_WARNING
 	var progress := 0.0
-	var species := Course.wildlife_kind(crossing)
+	var species := wildlife_kind_at(crossing)
 	wildlife_occupied_stone = -1
 	wildlife_anchor = Vector3.INF
 	if crossing >= 0:
-		elapsed += delta
-		var d: float = Course.CROSSINGS[crossing]
-		warning = Course.wildlife_warning(crossing)
-		var traversal := Course.wildlife_traverse(crossing)
+		if not just_armed:
+			elapsed += delta
+		var d: float = wildlife_distance_at(crossing)
+		warning = wildlife_warning_at(crossing)
+		var traversal := wildlife_traverse_at(crossing)
 		progress = clampf((elapsed-warning)/traversal,0.0,1.0)
 		wildlife_anchor = wildlife_entry(crossing)
 		if species==Course.BOAR:
 			show_boar(progress)
-		elif species==Course.SNAKE:
-			show_snake(progress)
 		else:
-			var track := Course.deer_lane(crossing,1.0)-Course.deer_lane(crossing,0.0)
+			var track := wildlife_deer_lane(crossing,1.0)-wildlife_deer_lane(crossing,0.0)
 			deer.rotation.y = atan2(track.y,track.x)
-			deer.position = Course.slope(Course.deer_lane(crossing,progress))
+			deer.position = Course.slope(wildlife_deer_lane(crossing,progress))
 			deer.position.y += 0.24*abs(sin(progress*TAU))
 		if elapsed>=warning+traversal or absf(distance_m-d)>4.0:
 			crossing = -1
@@ -238,7 +284,7 @@ func update_events(delta, previous, focus):
 	deer.visible = crossing >= 0
 	for node: Node3D in deer_nodes:
 		node.visible = species==Course.DEER
-	var phase := 0 if elapsed<=0.025 else (1 if elapsed<warning else 2)
+	var phase := 0 if elapsed<=0.0 else (1 if elapsed<warning else 2)
 	var anim_time := 0.0 if phase==0 else 0.06+0.49*clampf(elapsed/warning,0.0,1.0)+1.30*progress
 	water_deer_visual.animate(anim_time,species==Course.DEER)
 	wildlife_variants.update(species,phase,progress)
@@ -262,6 +308,16 @@ func update_events(delta, previous, focus):
 	sky.ambient_light_color = Color("b5c9dc").lerp(Color("d1dbdd"),blend)
 	rain.emitting = storm
 	rain.visible = storm
-	rain_surface.albedo_color = Color(0.75,0.9,1.0,lerpf(0.58,0.13,opening))
+	rain_surface.albedo_color = Color(0.75,0.85,0.91,lerpf(0.49,0.13,opening))
 	rain.position = focus+Vector3(-1.5,4,-2)
-	rain.direction = Vector3(-0.15+0.065*sin(time*0.9),-1,0.035).normalized()
+	if not storm:
+		signed_storm_rain=0.0
+
+# Wind pushes downwind in world X; the warning is shown on the opposite, source edge.
+func set_storm_rain(wind: Vector3) -> void:
+	var side:=signf(wind.x)
+	rain.direction=wind.normalized()
+	if side!=0.0 and side!=signed_storm_rain:
+		signed_storm_rain=side
+		if rain.emitting:
+			rain.restart()

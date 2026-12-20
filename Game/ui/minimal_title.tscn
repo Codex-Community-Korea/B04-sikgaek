@@ -1,0 +1,16 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://ui/minimal_title.gd" id="1"]
+
+[ext_resource type="Script" path="res://ui/title_music.gd" id="2"]
+[ext_resource type="AudioStream" path="res://assets/audio/trail_live/title_undertow.ogg" id="3"]
+
+
+[node name="MinimalTitle" type="Control"]
+anchor_right=1.0
+anchor_bottom=1.0
+script=ExtResource("1")
+[node name="TitleMusic" type="AudioStreamPlayer" parent="."]
+stream = ExtResource("3")
+volume_db = -26.0
+script = ExtResource("2")

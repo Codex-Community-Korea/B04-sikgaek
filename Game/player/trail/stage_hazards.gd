@@ -36,13 +36,15 @@ var wildlife_point := Vector3.INF
 # Stable origin complements moving animal position so a local cue never pans early.
 var wildlife_side := 0
 var wildlife_origin := Vector3.INF
-var sign_animal := Label3D.new()
 var rustle := AudioStreamPlayer3D.new()
 var contact_audio := AudioStreamPlayer3D.new()
 var wildlife_contacts := 0
 var contacted_crossing := -1
 var last_crossing := -1
 var prior_deer := Vector3.INF
+var pending_wildlife_balance := 0.0
+var prior_player: Array[Vector3] = []
+var wildlife_frame := Basis.IDENTITY
 var rustle_crossing := -1
 var rustle_count := 0
 var rustle_muted := false
@@ -78,15 +80,6 @@ func _ready():
 	contact_audio.max_distance = 9.0
 	contact_audio.volume_db = -11.0
 	contact_audio.pitch_scale = 0.66
-	add_child(sign_animal)
-	sign_animal.text = "!"
-	sign_animal.font_size = 61
-	sign_animal.outline_size = 10
-	sign_animal.pixel_size = 0.0048
-	sign_animal.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	sign_animal.modulate = Color("f3dc9c")
-	sign_animal.no_depth_test = false
-	sign_animal.hide()
 
 func _exit_tree():
 	rustle.stop()
@@ -95,6 +88,7 @@ func _exit_tree():
 	contact_audio.stream = null
 
 func clear():
+	pending_wildlife_balance = 0.0
 	rustle.stop()
 	rustle_crossing = -1
 	rustle_count = 0
@@ -121,69 +115,95 @@ func clear():
 	wildlife_point = Vector3.INF
 	wildlife_origin = Vector3.INF
 	wildlife_side = 0
-	sign_animal.hide()
 
 func crossing_time(delta: float,world) -> float:
-	if world.crossing>=0 and world.elapsed<0.029:
-		var to_crossing: float = Course.CROSSINGS[world.crossing]-world.distance_m
+	if world.crossing>=0 and world.elapsed<=0.0:
+		var to_crossing: float = world.wildlife_distance_at(world.crossing)-world.distance_m
 		if to_crossing>Course.DEER_COMMIT_DISTANCE:
 			return 0.0
-		if Course.wildlife_kind(world.crossing)==Course.DEER:
+		if world.wildlife_kind_at(world.crossing)==Course.DEER:
 			var p = world.player
-			var initiated: bool = p.holding or p.phase in [p.Phase.SWING,p.Phase.TRANSFER]
+			var initiated: bool = p.holding or (p.phase==p.Phase.SWING and p.elapsed<=delta*1.5)
 			# Two safely planted boots do not provoke a charge while the deer is alert.
 			if not initiated:
 				return 0.0
 	return delta
 
-func blocks_foot(hit: Vector3, stone: int = -1) -> bool:
+func blocks_foot(hit: Vector3, _stone: int = -1) -> bool:
 	if wildlife_phase!=2:
 		return false
-	if wildlife_species==Course.SNAKE:
-		return occupied_stone>=0 and stone==occupied_stone
-	var gap := hit-wildlife_point
-	if wildlife_species==Course.BOAR:
-		return absf(gap.y)<0.48 and (stone>=0 and stone==occupied_stone or Vector2(gap.x/0.29,gap.z/0.65).length_squared()<=1.0)
-	return absf(gap.y)<0.47 and Vector2(gap.x/DEER_STEP_X,gap.z/DEER_STEP_Z).length_squared()<=1.0
+	# Match the volume the visible animal currently occupies. No whole-stone lock.
+	var gap := wildlife_frame.inverse()*(hit-wildlife_point)
+	var boar := wildlife_species==Course.BOAR
+	var long := 0.58 if boar else DEER_STEP_X
+	var wide := 0.29 if boar else DEER_STEP_Z
+	return absf(gap.y)<0.37 and Vector2(gap.x/long,gap.z/wide).length_squared()<=1.0
 
-# Deer center travels across the same painted path as the animated actor.
-# Test a swept ellipsoid on the torso and tighter lower-leg contacts rather
-# than a range trigger; stationary stance outside the lane is untouched.
 func intersects_sweep(point: Vector3, start: Vector3, end: Vector3, radii: Vector3) -> bool:
 	var a := (start-point)/radii
 	var b := (end-point)/radii
 	return Geometry3D.get_closest_point_to_segment(Vector3.ZERO,a,b).length_squared()<=1.0
 
 func check_deer_contact(world, player) -> void:
-	var active := wildlife_phase==2 and wildlife_species!=Course.SNAKE
-	if not active or not player.initialized or player.complete or player.stumble:
+	if not player.initialized or player.complete or player.stumble or wildlife_species not in [Course.BOAR,Course.DEER]:
 		last_crossing = -1
 		prior_deer = Vector3.INF
+		prior_player.clear()
 		return
-	var start := prior_deer if last_crossing==world.crossing and prior_deer.is_finite() else wildlife_point
+	# Relative motion across the SAME tick catches a boot crossing the animal
+	# between samples even when the boot's new point alone is outside its path.
+	var probes: Array[Vector3] = [player.pelvis-Vector3.UP*0.16]
+	for foot in player.feet:
+		probes.append(foot+Vector3.UP*0.09)
+	var has_prior: bool = last_crossing==world.crossing and prior_deer.is_finite() and prior_player.size()==probes.size()
+	var start := prior_deer if has_prior else wildlife_point
+	var previous := prior_player if has_prior else probes
 	prior_deer = wildlife_point
+	prior_player = probes
 	last_crossing = world.crossing
-	if contacted_crossing==world.crossing:
+	if wildlife_phase!=2 or contacted_crossing==world.crossing:
 		return
 	var boar := wildlife_species==Course.BOAR
-	var body_height := Vector3.UP*(0.42 if boar else 0.53)
-	var shoulder := Vector3(0.30,0.39,0.60) if boar else Vector3(0.64,0.43,0.32)
-	var touched := intersects_sweep(player.pelvis-Vector3.UP*0.16,start+body_height,wildlife_point+body_height,shoulder)
-	if not touched:
-		var ankle := Vector3.UP*0.08
-		for foot in player.feet:
-			if intersects_sweep(foot+ankle,start+ankle,wildlife_point+ankle,Vector3(0.22,0.18,0.43) if boar else Vector3(0.42,0.18,0.26)):
-				touched = true
-				break
-	if not touched:
-		return
+	var body_height := Vector3.UP*(0.37 if boar else 0.53)
+	var frame := wildlife_frame.inverse()
+	for i in probes.size():
+		var height := body_height if i==0 else Vector3.UP*0.09
+		var radii := (Vector3(0.65,0.42,0.36) if boar else Vector3(0.68,0.43,0.37)) if i==0 else (Vector3(0.50,0.17,0.28) if boar else Vector3(0.43,0.17,0.29))
+		var a := frame*(previous[i]-start-height)
+		var b := frame*(probes[i]-wildlife_point-height)
+		if intersects_sweep(Vector3.ZERO,a,b,radii):
+			_record_touch(world,player,body_height)
+			return
+
+func _record_touch(world,player,body_height: Vector3) -> void:
 	contacted_crossing = world.crossing
 	wildlife_contacts += 1
 	var tap_side: float = signf((wildlife_point-player.pelvis).dot(player.facing.x))
-	player.brush_deer(-tap_side if tap_side!=0.0 else -float(wildlife_side))
+	var push := -tap_side if tap_side!=0.0 else -float(wildlife_side)
+	pending_wildlife_balance = push
+	player.brush_deer(push)
 	if not rustle_muted and DisplayServer.get_name()!="headless":
 		contact_audio.global_position = wildlife_point+body_height
 		contact_audio.play()
+
+func apply_wildlife_balance(player) -> void:
+	if pending_wildlife_balance==0.0:
+		return
+	if player.stumble or player.complete:
+		pending_wildlife_balance = 0.0
+		return
+	if player.phase!=player.Phase.READY or player.return_time>0.0 or player.holding:
+		return
+	if player.skid==0.0:
+		player.end_body = player.pelvis
+		player.skid = pending_wildlife_balance
+		player.skid_time = 0.0
+		player.sway = pending_wildlife_balance*0.54
+		player.wet_time_left = 0.0
+	else:
+		# While already catching another lean, do not reverse the requested key.
+		player.sway = player.skid*maxf(absf(player.sway),0.54)
+	pending_wildlife_balance = 0.0
 
 func tick(delta: float, previous: float, world):
 	var d: float = world.distance_m
@@ -197,28 +217,27 @@ func tick(delta: float, previous: float, world):
 	wildlife_origin = Vector3.INF
 	wildlife_side = 0
 	if world.crossing>=0 and world.deer.visible:
-		wildlife_species = Course.wildlife_kind(world.crossing)
+		wildlife_species = world.wildlife_kind_at(world.crossing)
 		occupied_stone = world.wildlife_occupied_stone
-		wildlife_side = -1 if wildlife_species==Course.SNAKE or (wildlife_species==Course.DEER and world.crossing%2==0) else 1
+		wildlife_side = world.wildlife_side_at(world.crossing)
 		wildlife_origin = world.wildlife_anchor
 		wildlife_point = world.deer.global_position
-		if world.elapsed>=Course.wildlife_warning(world.crossing):
+		wildlife_frame = Basis(Vector3.UP,world.deer.rotation.y)
+		if world.elapsed>=world.wildlife_warning_at(world.crossing):
 			wildlife_phase = 2
-		elif world.elapsed>0.025:
+		elif world.elapsed>0.0:
 			wildlife_phase = 1
 		check_deer_contact(world,player)
 	else:
 		prior_deer = Vector3.INF
 		last_crossing = -1
+	apply_wildlife_balance(player)
 	if wildlife_phase==1 and world.crossing!=rustle_crossing:
 		rustle_crossing = world.crossing
 		rustle_count += 1
 		rustle.global_position = wildlife_origin+Vector3.UP*0.45
 		if not rustle_muted and DisplayServer.get_name()!="headless":
 			rustle.play()
-	sign_animal.visible = wildlife_phase in [1,2]
-	if sign_animal.visible:
-		sign_animal.global_position = wildlife_point+Vector3.UP*(0.34 if wildlife_species==Course.SNAKE else 1.12)
 
 	# Authored wind pockets take priority. Between them, the storm continues
 	# even while the player deliberately waits, with one pulse at a time.
@@ -260,11 +279,11 @@ func tick(delta: float, previous: float, world):
 	player.wind_pressure=pressure
 	if gust_phase==1:
 		var preview:=smoothstep(0.0,0.60,gust_age)
-		world.rain.direction=Vector3(gust_side*(0.38+0.37*preview),-1.0,0.08).normalized()
+		world.set_storm_rain(Vector3(gust_side*(0.38+0.37*preview),-1.0,0.08))
 	elif gust_phase==2:
-		world.rain.direction=Vector3(gust_side*(0.80+0.72*gust),-1.0,0.12).normalized()
+		world.set_storm_rain(Vector3(gust_side*(0.80+0.72*gust),-1.0,0.12))
 	elif in_wind:
-		world.rain.direction=Vector3(ambient_wind_side*0.29,-1.0,0.055).normalized()
+		world.set_storm_rain(Vector3(ambient_wind_side*0.29,-1.0,0.055))
 
 func _begin_gust(direction: float, warning: float, active: float, strength: float) -> void:
 	gust_age=0.0

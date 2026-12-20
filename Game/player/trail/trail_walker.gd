@@ -1,5 +1,7 @@
 extends "res://player/walker.gd"
 
+signal balance_recovered(skid_direction: float)
+
 const Course = preload("res://route.gd")
 const MAX_SPAN := 1.04
 const END := Course.COUNT*Course.SPACING
@@ -25,6 +27,7 @@ var chain := 0
 var idle := 0.0
 var fall_side := 1.0
 var fall_sound := AudioStreamPlayer.new()
+const FallContactSound = preload("res://player/fall_contact_sound.gd")
 var rear_orbit := Vector2.ZERO
 const SAFE_RELEASE := 0.8
 var holding := false
@@ -91,8 +94,9 @@ func _ready():
 	super._ready()
 	add_child(heartbeat)
 	add_child(fall_sound)
-	fall_sound.stream = impact.stream
-	fall_sound.pitch_scale = 0.48
+	fall_sound.stream = FallContactSound.make()
+	fall_sound.volume_db = -3.8
+	fall_sound.pitch_scale = 1.0
 	heartbeat.stream = preload("res://player/step_sound.gd").pulse()
 	for leg in rig.legs:
 		for part in [0,1,3]:
@@ -100,6 +104,12 @@ func _ready():
 			leg[part].material_override = material
 			leg_materials.append(material)
 			leg_colors.append(material.albedo_color)
+
+func _exit_tree() -> void:
+	if is_instance_valid(fall_sound):
+		fall_sound.stop()
+		fall_sound.stream = null
+	super._exit_tree()
 
 func reset():
 	super.reset()
@@ -258,7 +268,13 @@ func terrain(origin: Vector3, ray: Vector3) -> Dictionary:
 		if candidate != null and -candidate.z >= d0-0.00001 and -candidate.z <= d0+0.50001:
 			point = candidate
 			break
-	if point == null or (not hit.is_empty() and origin.distance_to(hit.point) <= origin.distance_to(point)):
+	var slab: Vector3 = Course.pick_gate_paving(origin,ray)
+	var soil_distance: float = INF if point==null else origin.distance_squared_to(point)
+	var rock_distance: float = INF if hit.is_empty() else origin.distance_squared_to(hit.point)
+	if slab.is_finite() and origin.distance_squared_to(slab)<minf(soil_distance,rock_distance):
+		return {"position":slab,"normal":Vector3.UP,"supported":true,"risk":0.0,"wet":false,
+			"slide":0.0,"yaw":0.0,"sound_surface":"rock","gate_paving":true}
+	if rock_distance<=soil_distance:
 		return contact(hit)
 	# Soil and the sides of outcrops cannot support a landing.
 	return {"position":point,"normal":normal,"supported":false}
@@ -301,7 +317,7 @@ func preview_too_far() -> bool:
 func show_current_marker():
 	var shoe_yaw: float = preview.get("yaw",body_yaw)
 	var foot := preview_foot()
-	rig.show_target(preview,Basis(Vector3.UP,shoe_yaw),foot>=0 and preview.has("index"),foot,route)
+	rig.show_target(preview,Basis(Vector3.UP,shoe_yaw),foot>=0 and (preview.has("index") or preview.get("gate_paving",false)),foot,route)
 
 func gameplay_camera() -> Camera3D:
 	return get_parent().gameplay_camera() if get_parent().has_method("gameplay_camera") else get_viewport().get_camera_3d()
@@ -626,7 +642,11 @@ func settle(delta: float):
 			var drag := 0.22 if i==moving else 0.13
 			feet[i] = fall_start[i] + facing*Vector3(fall_side*drag*k,0.085*sin(PI*k),(-0.14 if i==moving else 0.17)*k)
 		if fall_t>=0.49 and fall_t-delta<0.49:
+			# Authored shoulder/body contact, not a physics collision or foot plant.
 			if DisplayServer.get_name() != "headless":
+				var damp: bool = locked.get("wet",false)
+				fall_sound.volume_db = -4.5 if damp else -3.8
+				fall_sound.pitch_scale = 0.97 if damp else 1.0
 				fall_sound.play()
 		if return_time == 0:
 			reset()
@@ -644,6 +664,13 @@ func settle(delta: float):
 		need_target = not rejected_aim_uv.is_finite()
 		fatigue *= 0.35
 
+func through_gate() -> bool:
+	var center: float = Course.center(Course.GATE_DISTANCE)
+	for foot in feet:
+		if -foot.z < Course.GATE_DISTANCE or absf(foot.x-center)>Course.GATE_HALF_WIDTH:
+			return false
+	return true
+
 func catch_balance(delta: float):
 	skid_time += delta
 	var counter := (int(left)-int(right))*skid
@@ -654,9 +681,10 @@ func catch_balance(delta: float):
 	var lean := facing*Vector3(sway*0.16,-absf(sway)*0.075,0)
 	pelvis = fit(pelvis.lerp(end_body+lean,1.0-exp(-15.0*delta)))
 	if sway*skid<=0.18:
+		balance_recovered.emit(skid)
 		skid = 0.0
 		need_target = true
-		complete = -maxf(feet[0].z,feet[1].z) >= END-0.20
+		complete = through_gate()
 	elif absf(sway)>=1:
 		skid = 0.0
 		withdraw(true)
@@ -668,6 +696,7 @@ func deer_foot_check() -> bool:
 func brush_deer(side: float) -> void:
 	wildlife_recoil_age = DEER_RECOIL_SECONDS
 	wildlife_recoil_side = signf(side)
+	chain = 0
 	buffered = -1
 	queued_foot = -1
 	queued_hit = {}
@@ -787,7 +816,7 @@ func _begin(state: Phase):
 		var center := support.lerp(feet[moving],0.72-0.12*stretch)
 		center.y = feet[moving].y+0.91
 		end_body = fit(center)
-		complete = skid==0 and -maxf(feet[0].z,feet[1].z) >= END-0.20
+		complete = skid==0 and through_gate()
 		_aim()
 	elif state == Phase.READY:
 		# Transfer already exposed the next target. Keep its exact world hit.

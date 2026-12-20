@@ -48,9 +48,15 @@ func _ready():
 	choose(0)
 
 func fit():
-	var k = minf(maxf(size.x/BASE.x,size.y/BASE.y),minf(size.x/680.,size.y/795.))
+	# Keep the four authored sign rows around 44 screen pixels tall even at 640.
+	var cover := maxf(size.x/BASE.x,size.y/BASE.y)
+	var readable := maxf(cover,minf(0.63,size.y/575.0))
+	var k := minf(readable,minf(size.x/650.0,size.y/555.0))
 	frame.scale = Vector2.ONE*k
-	frame.position = (size-BASE*k)*.5
+	frame.position = ((size-BASE*k)*.5).round()
+	# Compose around the whole title and command rows rather than image center.
+	var focal_y := (size.y-525.0*k)*0.5-145.0*k
+	frame.position.y=roundf(clampf(focal_y,minf(0.0,size.y-BASE.y*k),0.0))
 
 func choose(i:int):
 	if busy or sub!=null: return
@@ -62,12 +68,6 @@ func activate(i:int):
 	choose(i)
 	if i==0:
 		busy=true
-		var t=create_tween().set_parallel().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
-		var k=frame.scale.x*2.2
-		t.tween_property(frame,"scale",Vector2.ONE*k,.65)
-		t.tween_property(frame,"position",size*.5-Vector2(370,576)*k,.65)
-		t.tween_property(frame,"modulate",Color.BLACK,.29).set_delay(.34)
-		await t.finished
 		hide()
 		start_requested.emit()
 	else: panel(i)
@@ -180,6 +180,7 @@ func close_panel():
 	sub.queue_free()
 	sub=null
 	for b in hits: b.disabled=false
+	choose(0)
 
 func quit_game():
 	if quit_requested.get_connections().is_empty(): get_tree().quit()

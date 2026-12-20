@@ -14,6 +14,8 @@ var font := SystemFont.new()
 func setup(scene: Node):
 	world = scene
 	name = "BackViewCounter"
+	# Keep the correction above the render-only rear observer.
+	z_index = 12
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	font.font_names = PackedStringArray(["Malgun Gothic","Noto Sans CJK KR"])
@@ -37,6 +39,12 @@ func _process(_delta: float):
 		)
 	)
 	if not behind or not p.initialized or p.looking or p.stumble or p.complete or world.tour.active or world.intro>0.0:
+		clear()
+		return
+	# The run's one-shot A/D HUD owns both skid and gust instructions.
+	# Do not fall back to a differently styled arrow after a key was seen.
+	var lesson = world.get("opening_tutorial")
+	if lesson!=null and lesson.has_method("owns_balance_guidance") and lesson.owns_balance_guidance():
 		clear()
 		return
 	var drift: float = signf(p.skid)

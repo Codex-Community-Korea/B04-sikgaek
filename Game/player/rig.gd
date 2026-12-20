@@ -53,6 +53,7 @@ var sway := 0.0
 var balance_direction := 0.0
 var brace_pulse := 0.0
 var rear_counter_lean := 0.0
+var hiker_turn := 0.0
 var brush_lift := 0.0
 var brush_answer := 0.0
 var brush_side := 0.0
@@ -60,6 +61,7 @@ var storm_brace := 0.0
 var balance_arms := 0.0
 var balance_wrists := 0.0
 var balance_side := 0.0
+var victory := 0.0
 
 # Rounded volumes and tapered sleeves keep joint silhouettes continuous.
 func oval(parent, size: Vector3, color, at, layer := 1):
@@ -147,6 +149,7 @@ func _ready():
 	marker.hide()
 
 func reset_pose():
+	victory = 0.0
 	pelvic_yaw = 0.0
 	counter = 0.0
 	balance = 0.0
@@ -159,6 +162,7 @@ func reset_pose():
 	rear_counter_lean = 0.0
 	balance_direction = 0.0
 	brace_pulse = 0.0
+	hiker_turn = 0.0
 	brush_lift = 0.0
 	brush_answer = 0.0
 	brush_side = 0.0
@@ -222,6 +226,21 @@ func wrap_marker(hit: Dictionary, facing: Basis, route):
 	marker.mesh = mesh
 	marker.global_transform = Transform3D(Basis.IDENTITY,origin)
 
+# Match the contact that TRANSFER will actually consume. Fatigue cost from
+# material or a generally uneven tread must not claim a skid will happen.
+static func landing_notice(hit: Dictionary) -> Vector2:
+	if hit.is_empty() or not hit.get("supported",false):
+		return Vector2.ZERO
+	var will_slide := not is_zero_approx(float(hit.get("slide",0.0)))
+	if will_slide:
+		return Vector2(0.0,1.0)
+	var downhill := absf(float(hit.get("downhill",0.0)))
+	var missing_sole := 1.0-float(hit.get("support_share",1.0))
+	var caution:=maxf(0.36*smoothstep(0.18,0.64,downhill),0.34*smoothstep(0.24,0.50,missing_sole))
+	if hit.get("wet",false):
+		caution=maxf(caution,0.62)
+	return Vector2(caution,0.0)
+
 func show_target(hit, facing, valid, foot, route=null):
 	if afterglow and afterglow.is_valid():
 		afterglow.kill()
@@ -239,7 +258,10 @@ func show_target(hit, facing, valid, foot, route=null):
 			marker.global_transform = Transform3D(Basis(Quaternion(Vector3.UP,hit.normal))*facing, hit.position)
 		marker.material_override.set_shader_parameter("valid", valid)
 		var piece: int = hit.get("index",-1)
-		desired_peril = hit.get("visual_risk",0.0)
+		var notice := landing_notice(hit)
+		desired_peril = notice.x
+		# On the same rock, a safe hit instantly clears a prior red warning.
+		marker.material_override.set_shader_parameter("will_slide",notice.y>0.0)
 		# The same sole-fitted plane that influences balance also orients the graphic.
 		var normal: Vector3 = hit.normal
 		marker.material_override.set_shader_parameter("downhill_uv",Vector2(normal.dot(facing.x),normal.dot(facing.z)))
@@ -290,8 +312,8 @@ func pose(pelvis: Vector3, feet: Array[Vector3], facing: Basis, delta: float, sw
 	var chest_roll := lerpf(ordinary_roll,rear_counter_lean,smoothstep(0.04,0.24,absf(rear_counter_lean)))
 	var chest := facing * Basis.from_euler(Vector3(-0.125-flex*0.115-balance*0.065-strain*0.11,-twist,chest_roll))
 	# Shoulder turns away first; the opposite sleeve follows as they catch themselves.
-	var shoulder_check := brush_side*(0.19*brush_lift-0.09*brush_answer)
-	chest *= Basis.from_euler(Vector3(-0.90*absf(fall)-0.13*brush_lift-0.13*storm_brace,shoulder_check,-0.84*fall-0.12*shoulder_check))
+	var shoulder_check := hiker_turn*0.28+brush_side*(0.19*brush_lift-0.09*brush_answer)
+	chest *= Basis.from_euler(Vector3(-0.90*absf(fall)-0.13*brush_lift-0.13*storm_brace,shoulder_check,-0.84*fall-0.12*shoulder_check-0.10*hiker_turn))
 	body.global_transform = Transform3D(chest, pelvis)
 	belt.global_transform = Transform3D(facing*Basis(Vector3.UP,pelvic_yaw),pelvis)
 
@@ -351,6 +373,11 @@ func pose_arm(i: int, side: int, chest: Basis, facing: Basis, pelvis: Vector3, l
 		brace_lower = brace_lower.lerp(Vector3(-side*0.11,-0.42,-0.41),settle_brace*0.62)
 		upper = upper.lerp(brace_upper,fall_brace)
 		lower = lower.lerp(brace_lower,fall_brace)
+	if victory > 0:
+		var arc := victory*PI
+		upper = upper.lerp(Vector3(side*0.18,0.25,-0.07+0.07*reach),victory)
+		upper.x += side*0.21*sin(arc)
+		lower = lower.lerp(Vector3(side*0.06,0.27,-0.04+0.08*reach),victory)
 	var elbow := shoulder + facing * upper.normalized()*0.30
 	var wrist := elbow + facing * lower.normalized()*0.28
 	var arm = arms[i]
@@ -360,6 +387,7 @@ func pose_arm(i: int, side: int, chest: Basis, facing: Basis, pelvis: Vector3, l
 	glove = glove.lerp(Vector3(0.72 if first else 0.49,-side*0.24,side*0.94),catch_weight)
 	var brace_glove := Vector3(-1.0,-side*0.21,side*0.26) if near_ground else Vector3(0.37,side*0.45,side*0.54)
 	glove = glove.lerp(brace_glove,fall_brace)
+	glove = glove.lerp(Vector3(1.35,-side*0.85,side*0.32),victory)
 	arm[2].global_transform = Transform3D(facing*Basis.from_euler(glove),wrist)
 	arm[3].global_position = elbow
 	arm[4].global_position = wrist

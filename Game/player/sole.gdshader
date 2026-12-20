@@ -2,6 +2,7 @@ shader_type spatial;
 render_mode unshaded, shadows_disabled, depth_draw_never, cull_disabled;
 uniform bool valid;
 uniform float peril : hint_range(0.0, 1.0) = 0.0;
+uniform bool will_slide = false;
 uniform float side;
 uniform float fade = 1.0;
 uniform bool conformed = false;
@@ -38,7 +39,8 @@ void fragment() {
 	float sole = 1.0-smoothstep(-0.024,0.034,d);
 	float rim = smoothstep(-0.028,0.020,d);
 	float fray = smoothstep(-0.14,0.32,sin(p.x*96.0+p.y*25.0)*sin(p.y*67.0));
-	ALBEDO = mix(vec3(1.0,0.99,0.96),vec3(0.80,0.28,0.28),peril);
+	ALBEDO = mix(vec3(1.0,0.99,0.96),vec3(1.0,0.68,0.27),peril);
+	if (will_slide) { ALBEDO = mix(ALBEDO,vec3(0.93,0.22,0.18),0.85); }
 	// A fine angled contour stays inside the planted area. It does not cover
 	// the environment or suggest that an unsupported rock shoulder is solid.
 	float inside = 1.0 - smoothstep(-0.018,0.006,d);
@@ -56,5 +58,5 @@ void fragment() {
 	}
 	float slope_mark = downhill_mark(unmirrored,downhill_uv) * (1.0-smoothstep(-0.013,0.000,d));
 	ALBEDO = mix(ALBEDO,vec3(0.13,0.16,0.17),slope_mark*0.55);
-	ALPHA = min(1.0,0.66*sole+0.68*halo) * (1.0-0.42*peril*rim*fray) * (valid ? 1.0 : 0.0) * fade;
+	ALPHA = min(1.0,0.66*sole+0.68*halo) * (1.0-0.31*max(peril,will_slide ? 0.84 : 0.0)*rim*fray) * (valid ? 1.0 : 0.0) * fade;
 }

@@ -6,6 +6,7 @@ signal run_finished(summary: Dictionary)
 signal restart_requested
 var ui_managed_escape := false
 const ENDING_PAUSE_S := 1.65
+var finish_view = preload("res://player/trail/finish_view.gd").new()
 var _ending_summary: Dictionary = {}
 var _ending_wait := 0.0
 var _ending_announced := false
@@ -22,8 +23,8 @@ var opening_feedback := 0.0
 var fade := 0.0
 const Flyover = preload("res://player/trail/route_flyover.gd")
 var tour = Flyover.new()
-var checkpoints := Label.new()
-var progress_line := Control.new()
+var opening_tutorial = preload("res://player/trail/tutorial.gd").new()
+var progress_line = preload("res://player/trail/trail_progress.gd").new()
 var hud_distance_m := 0.0
 var hud_is_tour := false
 var stage_hazards = preload("res://player/trail/stage_hazards.gd").new()
@@ -47,6 +48,8 @@ func _ready():
 	$Rear.environment = sky
 	cinematic.environment = sky
 	add_child(cinematic)
+	add_child(finish_view)
+	finish_view.environment=sky
 	player.eyes.make_current()
 	player.route = path
 	add_child(stage_hazards)
@@ -57,37 +60,25 @@ func _ready():
 	add_child(soundscape)
 	player.foot_landed.connect(landing)
 	if DisplayServer.get_name() != "headless":
-		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		if not ui_managed_escape:
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 		intro = 2.5
 	var font := SystemFont.new()
 	font.font_names = PackedStringArray(["Malgun Gothic","Noto Sans CJK KR"])
 	font.font_weight = 600
 	$HUD/Hint.add_theme_font_override("font",font)
+	$HUD.add_child(opening_tutorial)
+	opening_tutorial.setup(self,font)
+	opening_tutorial.retired=not ui_managed_escape
 	$HUD/Hint.add_theme_constant_override("line_spacing",6)
 	tour.environment = sky
 	tour.fov = 68
 	tour.far = 130.0
 	add_child(tour)
-	checkpoints.add_theme_font_override("font",font)
-	checkpoints.add_theme_font_size_override("font_size",17)
-	checkpoints.add_theme_constant_override("outline_size",5)
-	checkpoints.add_theme_color_override("font_outline_color",Color(0.02,0.04,0.04,0.88))
-	checkpoints.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	checkpoints.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	$HUD.add_child(checkpoints)
-	checkpoints.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
-	checkpoints.offset_right = -22.0
-	checkpoints.offset_left = -294.0
-	checkpoints.offset_top = 19.0
-	checkpoints.offset_bottom = 70.0
-	progress_line.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	$HUD.add_child(progress_line)
-	progress_line.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
-	progress_line.offset_left = -266.0
-	progress_line.offset_right = -23.0
-	progress_line.offset_top = 76.0
-	progress_line.offset_bottom = 95.0
-	progress_line.draw.connect(draw_progress)
+	progress_line.clock.add_theme_font_override("font",font)
+	get_viewport().size_changed.connect(layout_hud)
+	layout_hud()
 	update_checkpoints(0.0,false)
 	cursor.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	$HUD.add_child(cursor)
@@ -114,30 +105,19 @@ func auto_tour():
 func update_checkpoints(meters: float, viewing: bool):
 	hud_distance_m = clampf(meters,0.0,Course.FINISH)
 	hud_is_tour = viewing
-	var section := 4 if hud_distance_m>=Course.FINISH else (3 if hud_distance_m>=float(Flyover.BOUNDARIES[3]) else Course.section(hud_distance_m))
-	var heading := "경로 보기" if viewing else "현재"
-	var stage := "완주" if section==4 else "%d/4 · %s" % [section+1,Flyover.SECTIONS[section]]
-	checkpoints.text = "%s  %.1f / %.1f m\n%s" % [heading,hud_distance_m,Course.FINISH,stage]
-	progress_line.queue_redraw()
+	progress_line.update_position(hud_distance_m,viewing)
+	if viewing:
+		progress_line.show_time(-1)
 
-func draw_progress():
-	var left := 6.0
-	var width := progress_line.size.x-12.0
-	var height := 8.0
-	var baseline := Vector2(left,height)
-	var end := Vector2(left+width,height)
-	var accent := Color("afcbd3") if hud_is_tour else Color("f3e6b7")
-	var x := left+width*hud_distance_m/Course.FINISH
-	progress_line.draw_line(baseline,end,Color(0.04,0.06,0.07,0.82),5.0,true)
-	progress_line.draw_line(baseline,end,Color(0.82,0.84,0.83,0.52),1.4,true)
-	progress_line.draw_line(baseline,Vector2(x,height),accent,2.4,true)
-	for stop_meters in Flyover.BOUNDARIES:
-		var stop := Vector2(left+width*float(stop_meters)/Course.FINISH,height)
-		progress_line.draw_circle(stop,3.4,Color(0.08,0.11,0.13,0.96))
-		progress_line.draw_circle(stop,1.8,accent if float(stop_meters)<=hud_distance_m else Color("b8c5c7"))
-	var current := Vector2(x,height)
-	progress_line.draw_circle(current,5.3,Color("18252c"))
-	progress_line.draw_circle(current,3.5,accent)
+func layout_hud():
+	var screen := get_viewport().get_visible_rect().size
+	var k:=clampf(minf(screen.x/800.0,screen.y/500.0),0.88,2.1)
+	var hint: Label=$HUD/Hint
+	hint.offset_left=24.0*k
+	hint.offset_top=20.0*k
+	hint.add_theme_font_size_override("font_size",roundi(20.0*k))
+	hint.add_theme_constant_override("outline_size",roundi(4.0*k))
+	hint.add_theme_constant_override("line_spacing",roundi(5.0*k))
 
 func toggle_tour():
 	if tour.active:
@@ -310,6 +290,10 @@ func request_restart() -> void:
 	restart_requested.emit()
 
 func clear_run_ending(reset_falls: bool) -> void:
+	if finish_view.entered:
+		finish_view.stop_goal()
+		gameplay_camera().make_current()
+		progress_line.show()
 	_ending_summary = {}
 	_ending_wait = 0.0
 	_ending_announced = false
@@ -349,7 +333,9 @@ func update_run_ending(delta: float) -> void:
 			"started_distance_m": _ending_started_distance,
 			"debug_stage": _ending_started_distance>6.0 or "--verify" in OS.get_cmdline_user_args()
 		}
-	# Keep the actual current view; no automatic pan, shake, or movement.
+	if _ending_custom_ui:
+		finish_view.show_goal(player,_ending_wait)
+		progress_line.hide()
 	if not _ending_announced:
 		_ending_wait += delta
 		if _ending_wait>=ENDING_PAUSE_S:
@@ -489,12 +475,12 @@ func crossing_blocks_foot(position: Vector3, stone: int = -1) -> bool:
 
 func _physics_process(delta):
 	if tour.active:
-		stage_hazards.sign_animal.hide()
 		tour.tick(delta)
 		if tour.time_left<=0:
 			toggle_tour()
 			return
 		update_checkpoints(tour.position_m,true)
+		$HUD/Hint.show()
 		$HUD/Hint.text = "경로 미리보기 · 진행 기록 없음\nT / Esc 돌아가기"
 		return
 	time += delta
@@ -524,43 +510,20 @@ func _physics_process(delta):
 	for rock in fixed:
 		rock.node.basis = fixed[rock]
 	update_slip_trace(delta)
-	update_cinematic(delta)
+	if not (player.complete and _ending_custom_ui):
+		update_cinematic(delta)
 	if started < 0 and (player.phase != 0 or player.holding):
 		started = time
 		_ending_started_distance = distance_m
 	update_run_ending(delta)
-	var action := "Q 왼발 / E 오른발"
-	if player.skid!=0:
-		action = ""
-	elif player.return_time>0:
-		action = "넘어짐" if player.stumble else "발 회수"
-	elif not player.queued_hit.is_empty():
-		action = "발 디딤 예약"
-	elif player.holding:
-		var key := "Q" if player.moving==0 else "E"
-		action = key+" 놓으면 디딤" if player.preview_legal() else "다른 돌을 조준하세요"
-	elif player.phase==player.Phase.SWING:
-		action = ""
-	elif player.wet_time_left>0:
-		action = "젖은 발 · 균형 회복 중"
 	var run_time := maxf(0,time-started) if started>=0 else 0.0
-	$HUD/Hint.text = "하산   %02d:%02d   ·   %s" % [int(run_time/60),int(run_time)%60,action]
-	$HUD/Hint.modulate.a = 1.0-fade
-	if player.steps<2 or opening_feedback>0.0:
-		var coach := opening_tip()
-		if not coach.is_empty():
-			$HUD/Hint.text += "\n"+coach
-		if player.steps==0:
-			$HUD/Hint.text += "\nV 시점   P 자동 시점   T 경로 보기   R 다시"
-	if player.looking or intro>0:
-		$HUD/Hint.text = ""
-	if player.complete:
-		if _ending_custom_ui:
-			$HUD/Hint.text = ""
-		elif not _ending_announced:
-			$HUD/Hint.text = ""
-		else:
-			$HUD/Hint.text = "하산 완료\n%.1f초   ·   %d걸음\nR  다시 걷기" % [_ending_summary.elapsed_seconds,_ending_summary.steps]
+	progress_line.show_time(-1 if intro>0.0 or player.looking or player.complete else int(run_time))
+	# The top-left label is only for intentionally opened map view or fallback results.
+	$HUD/Hint.hide()
+	$HUD/Hint.text = ""
+	if player.complete and not _ending_custom_ui and _ending_announced:
+		$HUD/Hint.text = "하산 완료\n%.1f초   ·   %d걸음\nR  다시 걷기" % [_ending_summary.elapsed_seconds,_ending_summary.steps]
+		$HUD/Hint.show()
 
 func opening_tip() -> String:
 	if player.stumble:

@@ -17,3 +17,21 @@
 ### 비용 안내
 
 [GPT-6 Luna 공식 모델 문서](https://developers.openai.com/api/docs/models/gpt-6-luna)의 표준 입력 **$0.10 / 100만 토큰**, 출력 **$0.50 / 100만 토큰** 기준. 예를 들어 추론 모드를 `none`으로 두고 호출당 입력 600·출력 150토큰만 썼다고 가정하면 10회 약 **$0.00135**다. 가정치이며 실제 사용량, 추가 기능, 세금이나 결제 최소 조건은 포함하지 않았다. 이 데모 자체는 $50 충전이나 결제를 요구하지 않는다. [ChatGPT와 API 플랫폼의 청구·크레딧은 별도](https://help.openai.com/en/articles/9039756-managing-billing-for-chatgpt-and-the-api-platform)이며, 행사 크레딧의 종류와 잔액은 실제 제공 내역이 기준이다. 키는 Godot, 실행 파일, JSON, 로그, Git에 넣지 않는다.
+
+
+## 선택: 실제 GPT 말풍선 연결 (개발 시연 전용)
+
+일반 F5에서는 오프라인 대사를 쓴다. Windows에서는 저장소의 `tools/Play-Hiker-GPT.cmd`를 실행하면 게임과 로컬 서버를 함께 띄운다. 이때만 실제 API 요금이 발생할 수 있다. Python 3과 Godot 4.8이 필요하다. 엔진을 못 찾으면 `GODOT_EXE` 환경변수에 실행 파일의 전체 경로를 지정한다.
+
+키가 설정되어 있지 않으면 검은 창의 숨김 입력란에 본인 API 키를 붙여넣고 Enter를 누른다. 빈 입력은 취소다. 키는 서버 프로세스에서만 사용하며 Godot에는 실행할 때마다 생성한 로컬 토큰만 전달한다. 게임을 닫으면 서버도 끝난다. `GPT reply received.`는 서버가 유효한 답변을 받았다는 뜻이다. 0.8초가 지났거나 화자나 상황이 바뀌었다면 게임에서는 기본 대사를 유지한다. 줄서기·대기·추월·투덜거림·어깨 충격에 맞춰 대사를 요청하며 물리 판정은 응답을 기다리지 않는다.
+
+### 수동 실행과 오프라인 검사
+
+팀 저장소 루트에서 `tools/hasan_dialogue_server.py`를 별도로 실행할 수도 있다. 시작·테스트 과정은 Godot 씬이나 배포 EXE에 포함하지 않는다.
+
+1. 계정이나 키 없이 `python tools/hasan_dialogue_server.py --self-test` 실행. 모의 응답을 먹이는 로컬 테스트이며 OpenAI 호출이나 요금이 없다.
+2. 사용자가 동의한 경우, **서버용 별도 환경**에만 `OPENAI_API_KEY`와 독립적으로 만든 임의의 `HASAN_DIALOGUE_TOKEN`을 설정한다(영문·숫자·`_-`, 24~128자). **Godot에는 같은 로컬 토큰만, OpenAI 키는 절대 전달하지 않는다.** 키/토큰을 채팅, 소스, 파일, Git, 스크린샷에 올리지 않는다.
+3. 서버 환경에서 `python tools/hasan_dialogue_server.py --serve`를 시작한 뒤, 토큰을 설정한 Godot 환경에서 실행 인수 `-- --ai-hiker-chatter`를 추가해 플레이한다. 서버는 `127.0.0.1:8765` 이외 주소에 바인딩할 수 없다. 상황 이름, 성격, 날씨, 기다린 시간 범주만 보내며 음성·개인정보·자유 입력은 보내지 않는다. 응답이 늦거나 유효하지 않으면 기존 문장을 쓴다.
+4. 종료는 서버 쪽 Ctrl+C. 생성 결과를 발표할 때 실제 성공과 기본 대사를 구분한다. 이 변경을 만드는 과정에서는 실제 키 사용·과금·실시간 응답 성공 검증을 하지 않았다.
+
+[Responses API](https://developers.openai.com/api/reference/resources/responses/methods/create)에 `gpt-6-luna`, 추론 `none`, 최대 출력 64토큰, `store:false`로 요청한다. 서버당 최대 시도 12회(실패 포함), 동시에 1회, 자동 재시도·프롬프트/응답 로그 없음. 화면에서 타임아웃으로 기본 문장이 나와도 이미 도달한 API 요청은 과금될 수 있다. `store:false`는 플랫폼의 모든 보관 정책을 끄는 뜻은 아니므로 [API 데이터 사용 지침](https://developers.openai.com/api/docs/guides/your-data)을 별도로 참고한다.

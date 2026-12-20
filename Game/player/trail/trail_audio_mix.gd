@@ -2,6 +2,7 @@ extends Node
 ## Live-only team SFX. Music/physics/UI do not depend on these resources.
 const PATH := "res://assets/audio/trail_live/"
 const SILENT := -76.0
+const KOREAN_BED := PATH+"ansan_forest.mp3"
 var scene
 var air: AudioStreamPlayer
 var rain: AudioStreamPlayer
@@ -37,10 +38,14 @@ func clip(id: String) -> AudioStreamOggVorbis:
 
 func make_2d(id: String, looped: bool=false) -> AudioStreamPlayer:
 	var node := AudioStreamPlayer.new()
-	var audio := clip(id)
+	var audio: AudioStream = clip(id)
+	if id=="air_loop" and ResourceLoader.exists(KOREAN_BED,"AudioStreamMP3"):
+		var local_forest := ResourceLoader.load(KOREAN_BED) as AudioStreamMP3
+		if local_forest!=null:
+			audio=local_forest
 	if audio!=null and looped:
-		audio=audio.duplicate() as AudioStreamOggVorbis
-		audio.loop=true
+		audio=audio.duplicate() as AudioStream
+		audio.set("loop",true)
 	node.stream=audio
 	node.volume_db=SILENT
 	add_child(node)
@@ -55,13 +60,13 @@ func make_3d(id: String, near: float, far: float) -> AudioStreamPlayer3D:
 	add_child(node)
 	return node
 
-func mix_loop(node: AudioStreamPlayer, id: String, target: float, delta: float) -> void:
+func mix_loop(node: AudioStreamPlayer, id: String, target: float, delta: float, fade_speed: float=28.0) -> void:
 	if node.stream==null:
 		return
 	if target>SILENT and not node.playing:
 		node.play()
 		starts[id]+=1
-	node.volume_db=move_toward(node.volume_db,target,delta*28.0)
+	node.volume_db=move_toward(node.volume_db,target,delta*fade_speed)
 	if target==SILENT and node.volume_db<=SILENT and node.playing:
 		node.stop()
 
@@ -94,8 +99,13 @@ func _process(delta: float) -> void:
 	# Default Master and process/pause handling match all other course audio.
 	var active: bool = not scene.tour.active and not p.complete
 	var wet: bool = active and scene.rain.emitting
-	mix_loop(air,"air",(-37.0 if wet else -29.0) if active else SILENT,delta)
-	mix_loop(rain,"rain",-25.0 if wet else SILENT,delta)
+	# A single Ansan forest bed; the previous wind recording is only its fallback.
+	mix_loop(air,"air",(-43.0 if wet else -29.0) if active else SILENT,delta)
+	if wet and rain.stream!=null and not rain.playing:
+		rain.volume_db=maxf(-42.0,rain.volume_db)
+	# The leaf-rain follows visible course rain, not a soundtrack clock.
+	var wet_gain := -24.0 if gust.playing else -20.0
+	mix_loop(rain,"rain",wet_gain if wet else SILENT,delta,42.0 if wet else 96.0)
 	var phase: int=scene.stage_hazards.gust_phase if active else 0
 	if phase==2 and previous_gust!=2:
 		var side: float=scene.stage_hazards.gust_side
