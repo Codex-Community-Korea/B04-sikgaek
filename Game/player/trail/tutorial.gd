@@ -64,7 +64,7 @@ func current_key() -> String:
 func _process(_delta):
 	var key := current_key()
 	# Walking follows the projected foothold even while the same key stays selected.
-	if prompt!=key or not key.is_empty():
+	if prompt!=key or key in ["Q","E"]:
 		prompt = key
 		queue_redraw()
 
@@ -104,20 +104,10 @@ func _draw():
 		return
 	var direction := -1 if prompt=="A" else 1
 	var center := size*0.5+Vector2(direction*size.x*0.25,-68*unit)
-	# Share the rear view correction arrow, including its live input feedback.
-	var counter = get_parent().get_node_or_null("BackViewCounter")
-	var shared: bool = counter!=null and counter.visible and counter.letter==prompt
-	if shared:
-		if counter.hint_letters:
-			return
-		center = counter.badge_position+counter.screen_direction*20-Vector2.DOWN*80*unit
-		center = center.clamp(Vector2.ONE*48*unit,size-Vector2.ONE*48*unit)
 	draw_set_transform(center.round(),0,Vector2.ONE*unit)
 	draw_style_box(box,Rect2(-42,-42,84,84))
 	var baseline := (font.get_ascent(46)-font.get_descent(46))*0.5
 	draw_string(font,Vector2(-42,baseline),prompt,HORIZONTAL_ALIGNMENT_CENTER,84,46,CREAM)
-	if shared:
-		return
 	var arrow := PackedVector2Array()
 	for p in [Vector2(-48,-6),Vector2(13,-6),Vector2(13,-21),Vector2(48,0),Vector2(13,21),Vector2(13,6),Vector2(-48,6)]:
 		arrow.append(Vector2(p.x*direction,p.y+78))

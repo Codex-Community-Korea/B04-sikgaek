@@ -39,6 +39,10 @@ func _process(_delta: float):
 	if not behind or not p.initialized or p.looking or p.stumble or p.complete or world.tour.active or world.intro>0.0:
 		clear()
 		return
+	# The first two recoveries per direction use the tutorial key and arrow.
+	if p.skid!=0.0 and world.tutorial.current_key() in ["A","D"]:
+		clear()
+		return
 	var drift: float = signf(p.skid)
 	if drift==0.0 and p.holding and absf(p.wind_pressure)>0.27 and absf(p.sway)>0.17:
 		# With both boots planted the gust does not push the balance input.
