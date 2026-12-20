@@ -141,8 +141,10 @@ func setup(course, player):
 			bays.append(bay)
 			turnout_marks.append(build_turnout_mark(bay))
 	print("Courtesy bays verified against route reach geometry: ",bays.size())
-	if OS.is_debug_build() or "--playtest" in OS.get_cmdline_user_args():
-		var playtest = load("res://player/trail/courtesy_playtest.gd").new()
+	var playtest_script := preload("res://player/trail/courtesy_playtest.gd")
+	var launch_args := OS.get_cmdline_user_args()
+	if OS.is_debug_build() or OS.has_feature("filming_shortcuts") or "--playtest" in launch_args or playtest_script.requested_filming_stage(launch_args)>=0:
+		var playtest = playtest_script.new()
 		add_child(playtest)
 		playtest.call_deferred("setup",self,player)
 

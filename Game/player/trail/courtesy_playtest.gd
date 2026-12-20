@@ -3,6 +3,8 @@ extends Node
 const Course = preload("res://route.gd")
 const STAGE_M := [21.9,43.3,77.6,101.5,Course.FINISH-Course.SPACING]
 const STAGE_KEYS := [KEY_1,KEY_2,KEY_3,KEY_4,KEY_5]
+const STAGE_KEYPAD := [KEY_KP_1,KEY_KP_2,KEY_KP_3,KEY_KP_4,KEY_KP_5]
+const STAGE_FUNCTIONS := [KEY_F1,KEY_F2,KEY_F3,KEY_F4,KEY_F5]
 const STAGE_NAMES := ["1 · 좁은 길", "2 · 고라니", "3 · 소나기·돌풍", "4 · 돌계단", "5 · 하산문"]
 var last_stage := -1
 
@@ -14,6 +16,44 @@ var panel: CanvasLayer
 var launch: Button
 var previous_mouse := Input.MOUSE_MODE_CAPTURED
 var previous_pause := false
+
+# Optional operating-system launch route used only for filming; keeps normal title intact.
+static func requested_filming_stage(args: PackedStringArray) -> int:
+	for i in args.size():
+		var value := ""
+		if args[i].begins_with("--filming-stage="):
+			value=args[i].trim_prefix("--filming-stage=")
+		elif args[i]=="--filming-stage" and i+1<args.size():
+			value=args[i+1]
+		if value in ["1","2","3","4","5"]:
+			return int(value)-1
+	return -1
+
+func stage_after_spawn(stage: int) -> void:
+	for tick in 36:
+		await get_tree().physics_frame
+		if not is_instance_valid(walker):
+			return
+		if walker.initialized:
+			prepare_stage(stage)
+			return
+
+func stage_pressed(event: InputEventKey) -> int:
+	if event.alt_pressed or event.meta_pressed:
+		return -1
+	var ctrl := event.ctrl_pressed or Input.is_physical_key_pressed(KEY_CTRL) or Input.is_key_pressed(KEY_CTRL)
+	for candidate in [event.physical_keycode,event.keycode,event.key_label]:
+		if ctrl:
+			var stage: int = STAGE_KEYS.find(candidate)
+			if stage<0:
+				stage=STAGE_KEYPAD.find(candidate)
+			if stage>=0:
+				return stage
+		elif not event.shift_pressed:
+			var function_stage: int = STAGE_FUNCTIONS.find(candidate)
+			if function_stage>=0:
+				return function_stage
+	return -1
 
 func setup(owner_hiker, player):
 	hiker = owner_hiker
@@ -49,7 +89,10 @@ func setup(owner_hiker, player):
 		button.offset_bottom = 182.0 + i*39.0
 		button.pressed.connect(prepare_stage.bind(i))
 	panel.hide()
-	if "--playtest" in OS.get_cmdline_user_args():
+	var film := requested_filming_stage(OS.get_cmdline_user_args())
+	if film>=0:
+		stage_after_spawn.call_deferred(film)
+	elif "--playtest" in OS.get_cmdline_user_args():
 		_open_after_spawn.call_deferred()
 
 func _open_after_spawn() -> void:
@@ -92,9 +135,10 @@ func _input(event):
 	if scene_root.ui_managed_escape and get_tree().paused and not panel.visible:
 		return
 	var key: Key = event.physical_keycode if event.physical_keycode else event.keycode
-	if event.ctrl_pressed and key in STAGE_KEYS and not scene_root.tour.active:
+	var stage := stage_pressed(event)
+	if stage>=0 and not scene_root.tour.active:
 		get_viewport().set_input_as_handled()
-		prepare_stage.call_deferred(STAGE_KEYS.find(key))
+		prepare_stage.call_deferred(stage)
 		return
 	if key==KEY_R:
 		last_stage = -1

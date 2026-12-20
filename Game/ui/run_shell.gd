@@ -3,6 +3,7 @@ extends Node
 # Team title stays standalone. This adapter only wires production navigation.
 const SIGN_PATH := "res://ui/minimal_title.tscn"
 const TRAIL_PATH := "res://player/trail/MountainTrail.tscn"
+const FilmingStage := preload("res://player/trail/courtesy_playtest.gd")
 const DEBUG_DIRECT := ["--verify","--playtest","--tour","--rear"]
 enum Mode { TITLE, RUN, PAUSED, RESULT }
 const SHADE := Color(0.018,0.034,0.027,0.67)
@@ -38,6 +39,8 @@ func _ready():
 	sign.quit_requested.connect(quit_game)
 	surface.add_child(sign)
 	title_screen()
+	if FilmingStage.requested_filming_stage(args)>=0:
+		start_run.call_deferred()
 
 func quit_game():
 	get_tree().quit()
