@@ -1,0 +1,74 @@
+extends SceneTree
+
+# Exercise the real scene's HUD wiring regardless of renderer or input hardware.
+const STAGE_SCENE := preload("res://player/trail/MountainTrail.tscn")
+var passed := true
+
+func _initialize():
+	call_deferred("run")
+
+func gate(result: bool, message: String):
+	passed = passed and result
+	print("%s: %s" % ["PASS" if result else "FAIL", message])
+
+func run():
+	root.size = Vector2i(640, 360)
+	var stage = STAGE_SCENE.instantiate()
+	root.add_child(stage)
+	for i in 12:
+		await physics_frame
+	stage.intro = 0.0
+	stage.set_physics_process(false)
+	var panel = stage.get_node("HUD/StageCues")
+	panel.set_process(false)
+	var stops := [23.5, 39.3, 72.9, 102.0]
+	var expected := ["좁은 길", "숲길", "비바람", "돌계단"]
+	for i in stops.size():
+		stage.distance_m = stops[i]
+		stage.update_checkpoints(stops[i], false)
+		panel._process(0.016)
+		await process_frame
+		panel._process(0.016)
+		gate(panel.visible and panel.label.text.begins_with(expected[i]), "Approach cue %d" % (i+1))
+		gate(stage.checkpoints.text.contains("%d/4" % (i+1)), "Progress label %d/4" % (i+1))
+		gate(panel.position.x>=8.0 and panel.position.x+panel.size.x<=float(panel.get_viewport_rect().size.x)-8.0 and panel.position.y>=100.0, "Cue clear of edges and stage HUD")
+		panel._process(3.3)
+		gate(not panel.visible, "Disappears after 3.2s")
+		panel._process(0.016)
+		gate(not panel.visible, "Does not repeat on standstill")
+	var hazards = stage.get("stage_hazards")
+	if hazards != null:
+		hazards.gust_phase = 1
+		panel._process(0.016)
+		gate(panel.visible and panel.label.text.contains("옆바람"), "Wind warning matches gameplay")
+		hazards.gust_phase = 2
+		hazards.gust_side = -1
+		panel._process(0.016)
+		gate(panel.visible and panel.label.text.contains("오른쪽으로 버티기"), "Left gust cues right recovery")
+		hazards.gust_side = 1
+		panel._process(0.016)
+		gate(panel.visible and panel.label.text.contains("왼쪽으로 버티기"), "Right gust cues left recovery")
+		hazards.gust_phase = 0
+		hazards.wildlife_phase = 1
+		panel._process(0.016)
+		gate(panel.visible and panel.label.text.contains("덤불"), "Deer verge warning")
+		hazards.wildlife_phase = 2
+		panel._process(0.016)
+		gate(panel.visible and panel.label.text.contains("건너는 중"), "Deer on-trail cue")
+		hazards.wildlife_phase = 0
+	panel.preview_stage(2)
+	panel._process(0.016)
+	gate(panel.visible and panel.label.text.begins_with("비바람"), "Debug stage retains its approach cue")
+	stage.distance_m = 0.0
+	panel._process(0.016)
+	stage.distance_m = 23.5
+	panel._process(0.016)
+	gate(panel.visible and panel.label.text.begins_with(expected[0]), "Reset restores guidance")
+	stage.player.looking = true
+	panel._process(0.016)
+	gate(not panel.visible, "Scenic RMB hides text")
+	stage.player.looking = false
+	stage.player.complete = true
+	panel._process(0.016)
+	gate(not panel.visible, "Finish hides text")
+	quit(0 if passed else 1)

@@ -13,6 +13,8 @@ func check_cuts(path):
 	var landings := [0,0]
 	for i in path.stones.size():
 		var stone = path.stones[i]
+		if not stone.active or stone.trail_profile!=0:
+			continue
 		if stone.kind != Course.STABLE:
 			assert(stone.cut_slope == 0)
 			continue
@@ -47,6 +49,8 @@ func run():
 	var blocks = 0
 	var counts = [[0,0,0,0],[0,0,0,0],[0,0,0,0]]
 	for stone in scene.path.stones:
+		if not stone.active or stone.trail_profile!=0:
+			continue
 		if stone.kind==Course.BLOCK:
 			blocks += 1
 			assert(absf(stone.point.x-Course.center(stone.point.y))>1.0)
@@ -61,9 +65,14 @@ func run():
 		assert(stone.kind != Course.WET or stone.point.y >= Course.STORM)
 	assert(blocks==Course.OUTCROPS.size())
 	print("Stable, loose, wet, moss / blocks: ", counts, " / ",blocks)
-	# Every vertex must remain inside its weighted half-plane for every neighbor.
+	# Ordinary procedural stones use weighted cells. Crafted narrower slab
+	# geometry and contact have their own test_trail_sections.gd gate.
 	for s in scene.path.stones:
+		if not s.active or s.trail_profile!=0:
+			continue
 		for other in scene.path.stones:
+			if not other.active or other.trail_profile!=0:
+				continue
 			var delta = other.point-s.point
 			if other==s or delta.length_squared()>6.25:
 				continue
@@ -80,6 +89,8 @@ func run():
 	var samples = 0
 	for row in range(1,1176):
 		var d = row*0.1
+		if Course.walking_profile(d-0.58)!=0 or Course.walking_profile(d+0.58)!=0:
+			continue
 		for lane in range(-11,12):
 			var origin = Course.slope(Vector2(Course.spine(d)+lane*0.1,d))+Vector3.UP
 			if not scene.path.pick(origin,Vector3.DOWN).is_empty():

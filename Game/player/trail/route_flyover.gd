@@ -2,10 +2,12 @@ extends Camera3D
 
 # Test-only view. Distance here is never used for player progress.
 const Route = preload("res://route.gd")
-const BOUNDARIES := [0.0,Route.FOREST,Route.STORM,Route.FINISH]
-const SECTIONS := ["돌길","숲길","비바람","도착"]
+const BOUNDARIES := [0.0,Route.FOREST,Route.STORM,Route.STAIRS,Route.FINISH]
+const SECTIONS := ["돌길","숲길","비바람","돌계단","도착"]
 var position_m := 0.0
-var automatic := false
+const PREVIEW_SECONDS := 6.0
+const TOUR_SPEED := 3.4
+var time_left := 0.0
 var active := false
 var original: Camera3D
 var world
@@ -19,32 +21,29 @@ func start(at: float, display: Camera3D, map):
 	saved_elapsed = world.elapsed
 	world.crossing = -1
 	position_m = clampf(at,0.0,Route.FINISH)
-	automatic = true
+	time_left = PREVIEW_SECONDS
 	active = true
 	make_current()
 	look_along_route()
 
 func close():
 	active = false
-	automatic = false
+	time_left = 0.0
 	original.make_current()
 	world.crossing = saved_crossing
 	world.elapsed = saved_elapsed
 	world.update_events(0.0,world.distance_m,world.player.pelvis)
 
+# Reserved for test fixtures; production input cannot relocate the camera.
 func seek(index: int):
 	position_m = BOUNDARIES[index]
-	if index == 3:
-		automatic = false
 	look_along_route()
 
-func tick(delta: float, manual: float):
-	if manual!=0.0:
-		automatic = false
+func tick(delta: float):
+	time_left = maxf(0.0,time_left-delta)
 	var old := position_m
-	position_m = clampf(position_m+delta*(3.75*manual if manual else (2.8 if automatic else 0.0)),0.0,Route.FINISH)
-	if position_m>=Route.FINISH:
-		automatic = false
+	var ease := smoothstep(0.0,0.42,PREVIEW_SECONDS-time_left)*smoothstep(0.0,0.65,time_left)
+	position_m = minf(Route.FINISH,position_m+delta*TOUR_SPEED*ease)
 	var actual: float = world.distance_m
 	world.distance_m = position_m
 	world.update_events(delta,old,Route.slope(Vector2(Route.center(position_m),position_m)))

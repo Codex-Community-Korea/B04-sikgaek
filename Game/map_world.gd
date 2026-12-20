@@ -1,6 +1,7 @@
 extends Node3D
 
 const Course = preload("res://route.gd")
+const Verge = preload("res://visual/trailside.gd")
 var path = Course.new()
 var distance_m = 0.0
 var time = 0.0
@@ -18,31 +19,36 @@ func build_map():
 	var earth = MeshInstance3D.new()
 	var base = SurfaceTool.new()
 	base.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for row in range(-36,ceili(Course.FINISH*2)+36):
-		for corner in [0,2,1,2,3,1]:
-			var x = -28.0 if corner%2==0 else 28.0
-			var d = (row+floorf(corner/2.0))*0.5
-			base.set_uv(Vector2(x,d)/1.7)
-			base.set_normal(Vector3.UP.rotated(Vector3.RIGHT,Course.pitch(d)))
-			base.add_vertex(Course.slope(Vector2(x,d))+Vector3.DOWN*Course.BED_DEPTH)
-	var dirt = StandardMaterial3D.new()
-	dirt.albedo_texture = preload("res://textures/forest_floor_diff_1k.jpg")
-	dirt.albedo_color = Color("716258")
-	dirt.cull_mode = BaseMaterial3D.CULL_DISABLED
-	earth.mesh = base.commit()
-	earth.material_override = dirt
+	var across: Array[float] = [-51.0,-40.0,-32.0,-26.0,-20.0,-15.0,-12.0,-10.0,-8.0,-6.5,-5.0,-4.1,-3.2,-2.6,2.6,3.2,4.1,5.0,6.5,8.0,10.0,12.0,15.0,20.0,26.0,32.0,40.0,51.0]
+	for row in range(-36,ceili(Course.FINISH*2)+42):
+		for col in range(across.size()-1):
+			for corner in [0,2,1,2,3,1]:
+				var x: float = across[col+corner%2]
+				var d := (row+floorf(corner/2.0))*0.5
+				var at: Vector3 = Verge.ground_surface(x,d)
+				var lateral: Vector3 = Verge.ground_surface(x+0.06,d)-Verge.ground_surface(x-0.06,d)
+				var forward: Vector3 = Verge.ground_surface(x,d+0.06)-Verge.ground_surface(x,d-0.06)
+				base.set_normal(lateral.cross(forward).normalized())
+				base.set_color(Color(smoothstep(2.1,5.0,absf(x)),0.0,0.0,1.0))
+				base.add_vertex(at)
+	var dirt = ShaderMaterial.new()
+	dirt.shader = preload("res://visual/forest_bed.gdshader")
+	dirt.set_shader_parameter("forest_tex",preload("res://textures/forest_floor_diff_1k.jpg"))
+	earth.mesh=base.commit()
+	earth.material_override=dirt
 	add_child(earth)
+
 	light = DirectionalLight3D.new()
-	light.rotation_degrees = Vector3(-34,-58,0)
-	light.light_color = Color("ffe5c9")
-	light.light_energy = 0.78
+	light.rotation_degrees = Vector3(-29,-56,0)
+	light.light_color = Color("ffedda")
+	light.light_energy = 0.98
 	light.shadow_enabled = true
-	light.directional_shadow_max_distance = 12.0
+	light.directional_shadow_max_distance = 28.0
 	add_child(light)
 	sky = Environment.new()
 	sky.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	sky.ambient_light_color = Color("d8e0ff")
-	sky.ambient_light_energy = 0.72
+	sky.ambient_light_color = Color("c3ced7")
+	sky.ambient_light_energy = 0.40
 	sky.background_mode = Environment.BG_SKY
 	sky.sky = Sky.new()
 	ridge_material = ShaderMaterial.new()
@@ -50,7 +56,7 @@ func build_map():
 	sky.sky.sky_material = ridge_material
 	sky.fog_sky_affect = 0.0
 	sky.fog_enabled = true
-	sky.fog_density = 0.045
+	sky.fog_density = 0.010
 	build_scenery()
 
 func part(parent, shape: PrimitiveMesh, pos: Vector3, tint: String):
@@ -69,22 +75,34 @@ func block(parent, pos, size, tint):
 	box.size = size
 	return part(parent, box, pos, tint)
 
+func build_downslope_understory(verge: Node3D) -> void:
+	var cards:=preload("res://visual/leaf_cutouts.gd")
+	var barkleaf:=cards.material_for("024")
+	if barkleaf == null:
+		return
+	var rng:=RandomNumberGenerator.new()
+	rng.seed=78452
+	var foliage: Array[Transform3D]=[]
+	for host: Vector3 in [Vector3(7.6,10.7,1.2),Vector3(9.6,14.1,0.9),Vector3(5.3,18.4,0.8),Vector3(7.2,26.7,0.9),Vector3(12.4,30.9,1.25),Vector3(7.4,42.8,0.9),Vector3(9.3,49.6,1.14),Vector3(6.6,56.8,0.83),Vector3(10.9,59.2,1.18),Vector3(10.0,69.9,0.97)]:
+		for i in 5:
+			var a:=rng.randf()*TAU
+			var x:=host.x+cos(a)*rng.randf_range(0.2,1.65)
+			var d:=host.y+sin(a)*rng.randf_range(0.25,1.7)
+			var w:=host.z*rng.randf_range(0.44,0.94)
+			var p:=Verge.ground_surface(x,d)+Vector3.UP*(w*0.43)
+			foliage.append(Transform3D(Basis(Vector3.UP,a).scaled(Vector3(w,w*0.88,w*0.76)),p))
+	verge.batch("ValleyUnderstory",foliage,cards.cluster(2167,true),barkleaf,44.0,true)
+
 func build_scenery():
-	var rng = RandomNumberGenerator.new()
-	rng.seed = 308
-	for side in [-1,1]:
-		for n in 40:
-			var d = Course.FOREST + n*0.84
-			var foot = Course.slope(Vector2(Course.center(d)+side*rng.randf_range(1.85,4.4),d))
-			var h = rng.randf_range(2.4,5.5)
-			block(self, foot+Vector3.UP*(h*0.22), Vector3(0.19,h*0.65,0.19), "513929")
-			for tier in 2:
-				var pine = CylinderMesh.new()
-				pine.top_radius = 0
-				pine.bottom_radius = h*(0.25-tier*0.07)
-				pine.height = h*0.56
-				pine.radial_segments = 8
-				part(self,pine,foot+Vector3.UP*h*(0.52+0.24*tier),["264936","426b46"][tier])
+	var verge = Verge.new()
+	verge.name = "Trailside"
+	add_child(verge)
+	verge.build(path)
+	build_downslope_understory(verge)
+	preload("res://visual/backwoods.gd").compose(verge,path)
+	preload("res://visual/opening_trail.gd").compose(verge,path)
+	preload("res://visual/understory_patches.gd").compose(verge)
+	preload("res://visual/finish_outlook.gd").compose(verge,path)
 	add_child(deer)
 	deer.name = "DeerPlaceholder"
 	deer.hide()
@@ -145,12 +163,12 @@ func update_events(delta, previous, focus):
 	deer.visible = crossing >= 0
 	var storm = distance_m >= Course.STORM
 	var blend = smoothstep(Course.STORM-3,Course.STORM+2,distance_m)
-	sky.background_color = Color("c8d8e1").lerp(Color("56697a"),blend)
+	sky.background_color = Color("778991").lerp(Color("485965"),blend)
 	sky.fog_light_color = sky.background_color
-	sky.fog_density = 0.045+blend*0.05
+	sky.fog_density = 0.010+blend*0.067
 	ridge_material.set_shader_parameter("storm",blend)
-	light.light_energy = 0.78-blend*0.55
-	sky.ambient_light_energy = 0.72-blend*0.22
+	light.light_energy = 0.98-blend*0.55
+	sky.ambient_light_energy = 0.40-blend*0.22
 	rain.emitting = storm
 	rain.visible = storm
 	rain.position = focus+Vector3(-1.5,4,-2)

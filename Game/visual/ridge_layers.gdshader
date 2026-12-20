@@ -7,8 +7,10 @@ float ridge(vec3 d,float phase,float base,float tall,float scale){
 	// Circular sampling avoids the atan seam and keeps the horizon fixed in world space.
 	vec2 x=d.xz/max(length(d.xz),0.001);
 	float wave=value(x*scale+vec2(phase,12.8))*0.8;
-	float grain=value(x*(scale*3.07)+vec2(phase,17.2))*0.2;
-	return base+tall*(wave+grain);
+	float grain=value(x*(scale*3.07)+vec2(phase,17.2))*0.15;
+	float spine=(1.0-abs(2.0*value(x*(scale*6.3)+vec2(17.4,phase))-1.0))*0.05;
+	float valley = exp(-pow(x.x*4.5,2.0))*smoothstep(0.3,0.8,-x.y);
+	return base+tall*(wave+grain+spine-valley*0.27);
 }
 void sky(){
 	vec3 d=normalize(EYEDIR);
@@ -20,10 +22,12 @@ void sky(){
 	float far_y=ridge(d,7.0,0.043,0.29,3.1);
 	float mid_y=ridge(d,14.0,-0.04,0.27,4.15);
 	float near_y=ridge(d,28.0,-0.105,0.21,5.0);
-	vec3 haze=vec3(0.69,0.78,0.79);
+	vec3 haze=vec3(0.66,0.73,0.74);
+	vec2 slope_uv=vec2(atan(d.x,-d.z)*87.0,d.y*150.0);
+	float grain=(value(slope_uv)*0.60+value(slope_uv*2.05)*0.40)-0.50;
 	vec3 far_col=mix(vec3(0.48,0.60,0.66),haze,0.54*(1.0-smoothstep(0.00,0.21,d.y)));
-	vec3 mid_col=mix(vec3(0.29,0.44,0.48),haze,0.56*(1.0-smoothstep(-0.11,0.14,d.y)));
-	vec3 near_col=mix(vec3(0.20,0.36,0.32),haze,0.54*(1.0-smoothstep(-0.20,0.12,d.y)));
+	vec3 mid_col=mix(vec3(0.30,0.41,0.43)+grain*0.036,haze,0.48*(1.0-smoothstep(-0.11,0.14,d.y)));
+	vec3 near_col=mix(vec3(0.22,0.31,0.28)+grain*0.07,haze,0.43*(1.0-smoothstep(-0.20,0.12,d.y)));
 	color=mix(color,far_col,1.0-smoothstep(far_y-0.006,far_y+0.006,d.y));
 	color=mix(color,mid_col,1.0-smoothstep(mid_y-0.006,mid_y+0.006,d.y));
 	color=mix(color,near_col,1.0-smoothstep(near_y-0.008,near_y+0.008,d.y));

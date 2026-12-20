@@ -4,6 +4,13 @@ uniform bool valid;
 uniform float peril : hint_range(0.0, 1.0) = 0.0;
 uniform float side;
 uniform float fade = 1.0;
+uniform bool conformed = false;
+varying float local_elevation;
+
+void vertex() {
+	// This is the actual triangulated rock height relative to the selected point.
+	local_elevation = VERTEX.y - 0.014;
+}
 
 // The projected face normal points downslope. Keep this in unmirrored UV.
 uniform vec2 downhill_uv = vec2(0.0);
@@ -32,6 +39,21 @@ void fragment() {
 	float rim = smoothstep(-0.028,0.020,d);
 	float fray = smoothstep(-0.14,0.32,sin(p.x*96.0+p.y*25.0)*sin(p.y*67.0));
 	ALBEDO = mix(vec3(1.0,0.99,0.96),vec3(0.80,0.28,0.28),peril);
+	// A fine angled contour stays inside the planted area. It does not cover
+	// the environment or suggest that an unsupported rock shoulder is solid.
+	float inside = 1.0 - smoothstep(-0.018,0.006,d);
+	if (conformed) {
+		float elevation = clamp(local_elevation,-0.10,0.10);
+		float upper = smoothstep(0.008,0.055,elevation)*inside;
+		float lower = smoothstep(0.008,0.055,-elevation)*inside;
+		ALBEDO = mix(ALBEDO, vec3(1.0,1.0,0.77), upper * 0.44);
+		ALBEDO = mix(ALBEDO, vec3(0.39,0.48,0.52), lower * 0.48);
+		float band_distance = min(abs(elevation - 0.024),abs(elevation + 0.024));
+		float aa = max(0.0015, fwidth(elevation)*0.9);
+		float contour = (1.0-smoothstep(0.0010,0.0010+aa,band_distance))*inside;
+		vec3 ridge = elevation>0.0 ? vec3(1.0,1.0,0.93) : vec3(0.24,0.33,0.37);
+		ALBEDO = mix(ALBEDO,ridge,contour*0.57);
+	}
 	float slope_mark = downhill_mark(unmirrored,downhill_uv) * (1.0-smoothstep(-0.013,0.000,d));
 	ALBEDO = mix(ALBEDO,vec3(0.13,0.16,0.17),slope_mark*0.55);
 	ALPHA = min(1.0,0.66*sole+0.68*halo) * (1.0-0.42*peril*rim*fray) * (valid ? 1.0 : 0.0) * fade;

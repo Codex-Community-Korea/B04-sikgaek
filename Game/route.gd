@@ -6,9 +6,16 @@ const OUTCROP_SCAN = preload("res://roche17/roche.gltf")
 const SURFACE = preload("res://roche17/stone.gdshader")
 const BED_DEPTH = 0.129
 const SPACING = 0.56
+# Rendering-only; collision/foot placement retain the same Route triangles.
+const TREAD_DRAW_DISTANCE := 68.0
+const OUTCROP_DRAW_DISTANCE := 86.0
 const COUNT = 210
 const FOREST = 70 * SPACING
 const STORM = 130 * SPACING
+const NARROW_START := 23.45
+const NARROW_END := 25.78
+const STAIRS := 101.9
+const STAIRS_END := 116.50
 const FINISH = COUNT * SPACING
 const CROSSINGS = [84 * SPACING, 104 * SPACING, 123 * SPACING]
 
@@ -63,6 +70,9 @@ class Stone:
 	var cut_slope := 0.0
 	var cut_start := 0.0
 	var node: MeshInstance3D
+	var shadow: MeshInstance3D
+	var active := true
+	var trail_profile := 0  # 0: rock, 1: single-file tread, 2: stair
 	var boundary: PackedVector2Array
 	var triangles = TriangleMesh.new()
 	var extent = 0.0
@@ -174,6 +184,59 @@ func build(parent:Node3D):
 			seed_stone(p,draw_kind(decks[section(d)],section(d)))
 	for s in stones:
 		build_stone(parent,s)
+	shape_narrow_route()
+
+static func walking_profile(d: float) -> int:
+	if d>=NARROW_START and d<=NARROW_END:
+		return 1
+	if d>=STAIRS and d<=STAIRS_END:
+		return 2
+	return 0
+
+func shape_narrow_route() -> void:
+	# Alter only these two passages after the authored course is generated. That
+	# keeps all other stone geometry, IDs, weather and reachable bays intact.
+	var path_ids := {}
+	for id in steps:
+		path_ids[id]=true
+	for id in stones.size():
+		var s: Stone = stones[id]
+		var profile := walking_profile(s.point.y)
+		if profile==0 or s.kind==BLOCK:
+			continue
+		moving.erase(s)
+		if not path_ids.has(id):
+			# Leave the rock ID stable, but remove both geometry and contact.
+			s.active=false
+			s.node.hide()
+			s.shadow.hide()
+			continue
+		s.trail_profile=profile
+		s.kind=STABLE
+		s.point.x=lerpf(s.point.x,center(s.point.y),0.75 if profile==2 else 0.52)
+		var width := 0.325 if profile==2 else 0.276
+		var run := 0.251 if profile==2 else 0.238
+		var chamfer := 0.046 if profile==2 else 0.074
+		var xx := cos(s.point.y*8.26)*0.012
+		# One distinct slab per downhill row, with flat tops and visible risers.
+		# Build the actual triangles used by both renderer and boot probes.
+		s.boundary=PackedVector2Array([
+			Vector2(-width+chamfer,-run), Vector2(width-chamfer,-run+xx),
+			Vector2(width,-run+chamfer), Vector2(width,run-chamfer+xx),
+			Vector2(width-chamfer,run), Vector2(-width+chamfer,run+xx),
+			Vector2(-width,run-chamfer), Vector2(-width,-run+chamfer+xx)])
+		for k in s.boundary.size():
+			s.boundary[k]=s.boundary[k].rotated(-heading(s.point.y)*0.70)
+		s.extent=0.0
+		s.cut_slope=0.0
+		s.cut_start=0.0
+		var lift := 0.012+sin(s.point.y*2.04)*0.007
+		s.node.position=slope(s.point)+Vector3.UP*lift
+		s.node.mesh=build_tread(s,lift)
+		s.node.material_override=palette[posmod(id,4)]
+		s.triangles.create_from_faces(s.node.mesh.get_faces())
+		s.shadow.position=slope(s.point)+Vector3.DOWN*0.119
+		s.shadow.scale=Vector3(width*3.1,1.0,run*4.0)
 
 func seed_stone(p: Vector2, kind: int) -> int:
 	var s = Stone.new()
@@ -318,7 +381,7 @@ func build_stone(parent: Node3D,s: Stone):
 		obj.position = slope(s.point)+Vector3.UP*lift
 		shadow_width = (s.extent-0.35-absf(lift))*2.35
 	s.triangles.create_from_faces(obj.mesh.get_faces())
-	obj.visibility_range_end = 21.0
+	obj.visibility_range_end = OUTCROP_DRAW_DISTANCE if block else TREAD_DRAW_DISTANCE
 	parent.add_child(obj)
 	s.node = obj
 	if s.kind==LOOSE:
@@ -331,6 +394,7 @@ func build_stone(parent: Node3D,s: Stone):
 	shadow.scale = Vector3.ONE*shadow_width
 	shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(shadow)
+	s.shadow=shadow
 
 # Rotate the scan onto a different face for each outcrop. Fit its complete
 # silhouette inside the reserved cell so the neighboring steps remain clear.
@@ -356,12 +420,12 @@ func build_tread(s: Stone, lift: float) -> ArrayMesh:
 	var vertices = PackedVector3Array([Vector3(0.005,0,0.003)])
 	var indices = PackedInt32Array()
 	var n = s.boundary.size()
-	var grade = tan(pitch(d))*(0.24 if stair else 0.78)
+	var grade = 0.0 if s.trail_profile==2 else tan(pitch(d))*(0.24 if stair else 0.78)
 	for i in n:
 		var v = s.boundary[i]
 		var y = grade*v.y
-		var chip = rng.randf_range(0.014,0.054)
-		var inset = rng.randf_range(0.76,0.93)
+		var chip = rng.randf_range(0.010,0.020) if s.trail_profile==2 else rng.randf_range(0.014,0.054)
+		var inset = rng.randf_range(0.89,0.94) if s.trail_profile==2 else rng.randf_range(0.76,0.93)
 		var lip = Vector3(v.x,y,-v.y)*inset
 		lip.y -= chip*0.55
 		vertices.append(lip)
@@ -392,7 +456,8 @@ func build_tread(s: Stone, lift: float) -> ArrayMesh:
 	for i in range(1,vertices.size(),3):
 		normals[i] = normals[i].lerp(normals[0],0.68).normalized()
 	arrays[Mesh.ARRAY_NORMAL] = normals
-	choose_cut(s)
+	if s.trail_profile==0:
+		choose_cut(s)
 	if s.cut_slope != 0:
 		arrays = cut_corner(s,arrays)
 	var shape = ArrayMesh.new()
@@ -405,6 +470,8 @@ func update_motion(time:float):
 		s.node.basis = Basis(Vector3(1,tilt,0),Vector3.UP,Vector3.BACK)
 
 func top_at(s: Stone,p:Vector2) -> Vector3:
+	if not s.active:
+		return Vector3.INF
 	var t = s.node.transform
 	var inv = t.affine_inverse()
 	var above = Vector3(p.x,t.origin.y+s.extent+0.1,-p.y)
@@ -416,6 +483,8 @@ func pick(origin:Vector3, ray:Vector3) -> Dictionary:
 	var result = {}
 	for i in stones.size():
 		var s = stones[i]
+		if not s.active:
+			continue
 		var t = s.node.transform
 		var along = (t.origin-origin).dot(ray)
 		if along<0 or along>nearest+s.extent:

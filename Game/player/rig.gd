@@ -1,6 +1,8 @@
 extends Node3D
 
 var marker := MeshInstance3D.new()
+# The active trail stores committed headings per foot. Other rigs follow torso.
+var sole_yaws: Array[float] = []
 var afterglow: Tween
 var marker_peril := 0.0
 var desired_peril := 0.0
@@ -48,6 +50,11 @@ var flex := 0.0
 var strain := 0.0
 var fall := 0.0
 var sway := 0.0
+var balance_direction := 0.0
+var brace_pulse := 0.0
+var balance_arms := 0.0
+var balance_wrists := 0.0
+var balance_side := 0.0
 
 # Rounded volumes and tapered sleeves keep joint silhouettes continuous.
 func oval(parent, size: Vector3, color, at, layer := 1):
@@ -127,6 +134,8 @@ func _ready():
 	flat_marker.center_offset = Vector3.UP * 0.009
 	flat_marker.size = MARKER_SIZE
 	marker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# Keep the projected aiming feedback out of the secondary view.
+	marker.layers = 1 << 2
 	var mat := ShaderMaterial.new()
 	mat.shader = preload("res://player/sole.gdshader")
 	marker.material_override = mat
@@ -140,7 +149,13 @@ func reset_pose():
 	arm_swing = Vector2.ZERO
 	twist = 0.0
 	flex = 0.0
+	strain = 0.0
 	lean = 0.0
+	balance_direction = 0.0
+	brace_pulse = 0.0
+	balance_arms = 0.0
+	balance_wrists = 0.0
+	balance_side = 0.0
 	marker.hide()
 
 func landed():
@@ -204,7 +219,9 @@ func show_target(hit, facing, valid, foot, route=null):
 	var was_visible := marker.visible
 	marker.visible = valid and not hit.is_empty() and hit.supported
 	if marker.visible:
-		if route and hit.has("index"):
+		var exact_surface: bool = route!=null and hit.has("index")
+		marker.material_override.set_shader_parameter("conformed",exact_surface)
+		if exact_surface:
 			wrap_marker(hit,facing,route)
 		else:
 			marker.mesh = flat_marker
@@ -254,7 +271,12 @@ func pose(pelvis: Vector3, feet: Array[Vector3], facing: Basis, delta: float, sw
 	counter = lerpf(counter,twist/0.19,1.0-exp(-8.0*delta))
 	lean = lerpf(lean,clampf(-tilt*0.71,-0.15,0.15),follow)
 	flex = lerpf(flex,dip,follow)
-	var chest := facing * Basis.from_euler(Vector3(-0.125-flex*0.115-balance*0.065-strain*0.11,-twist,lean-sway*0.24))
+	var recovering := absf(balance_direction)>0.01
+	balance_arms = lerpf(balance_arms,1.0+brace_pulse if recovering else 0.0,1.0-exp(-(15.0 if recovering else 7.0)*delta))
+	balance_wrists = lerpf(balance_wrists,balance_arms,1.0-exp(-6.5*delta))
+	if recovering:
+		balance_side = lerpf(balance_side,balance_direction,1.0-exp(-20.0*delta))
+	var chest := facing * Basis.from_euler(Vector3(-0.125-flex*0.115-balance*0.065-strain*0.11,-twist,lean-sway*0.24+balance_side*balance_arms*0.16))
 	chest *= Basis.from_euler(Vector3(-0.90*absf(fall),0,-0.84*fall))
 	body.global_transform = Transform3D(chest, pelvis)
 	belt.global_transform = Transform3D(facing*Basis(Vector3.UP,pelvic_yaw),pelvis)
@@ -265,7 +287,8 @@ func pose(pelvis: Vector3, feet: Array[Vector3], facing: Basis, delta: float, sw
 		var t := swing[i]
 		var lift := sin(PI*t)
 		var pitch := -0.23*sin(TAU*t)*lift
-		var shoe := Basis(Quaternion(Vector3.UP,soles[i])) * facing * Basis(Vector3.RIGHT,pitch)
+		var planted_basis := Basis(Vector3.UP,sole_yaws[i]) if sole_yaws.size()==2 else facing
+		var shoe := Basis(Quaternion(Vector3.UP,soles[i])) * planted_basis * Basis(Vector3.RIGHT,pitch)
 		legs[i][2].global_transform = Transform3D(shoe,feet[i])
 		var ankle := feet[i] + shoe * ANKLE
 		var axis := (ankle-hip).normalized()
@@ -286,6 +309,12 @@ func pose_arm(i: int, side: int, chest: Basis, facing: Basis, pelvis: Vector3, l
 	var lower := Vector3(side*(0.028+0.044*balance),-0.175+0.061*balance+0.045*reach,-0.212+reach*0.047)
 	upper += Vector3(side*strain*0.18, strain*0.12-side*sway*0.09, strain*0.045)
 	lower += Vector3(side*strain*0.11, strain*0.135-side*sway*0.068, 0)
+	var outside := clampf(0.5+0.5*balance_side*side,0.0,1.0)
+	upper += Vector3(side*balance_arms*(0.12+0.37*outside),balance_arms*(0.075+0.23*outside),-0.045*balance_arms)
+	lower += Vector3(side*balance_wrists*(0.055+0.25*outside),balance_wrists*(0.15-0.10*outside),-0.04*balance_wrists)
+	var brace := smoothstep(0.03,0.67,absf(fall))
+	upper += Vector3(side*0.34*brace,0.18*brace,-0.10*brace)
+	lower += Vector3(side*0.19*brace,-0.14*brace,-0.10*brace)
 	var elbow := shoulder + facing * upper.normalized()*0.30
 	var wrist := elbow + facing * lower.normalized()*0.28
 	var arm = arms[i]

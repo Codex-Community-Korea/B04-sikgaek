@@ -6,10 +6,25 @@ var intro := 0.0
 var cursor := Control.new()
 var flash := 0.0
 var contact_point := Vector3.ZERO
+var opening_feedback := 0.0
 var fade := 0.0
 const Flyover = preload("res://player/trail/route_flyover.gd")
 var tour = Flyover.new()
 var checkpoints := Label.new()
+var progress_line := Control.new()
+var hud_distance_m := 0.0
+var hud_is_tour := false
+var stage_hazards = preload("res://player/trail/stage_hazards.gd").new()
+var cinematic := Camera3D.new()
+var rear_monitor = preload("res://player/trail/rear_monitor.gd").new()
+const VIEW_SETTINGS := "user://view_preferences.cfg"
+var automatic_rear := true
+var camera_blend := 0.0
+var skid_roll := 0.0
+var rear_selected := false
+var slip_path: Array[Vector3] = []
+var slip_linger := 0.0
+var courtesy = preload("res://player/trail/yield_hiker.gd").new()
 @onready var player = $Player
 
 func _ready():
@@ -17,8 +32,13 @@ func _ready():
 	build_shoulder_stones()
 	player.eyes.environment = sky
 	$Rear.environment = sky
+	cinematic.environment = sky
+	add_child(cinematic)
 	player.eyes.make_current()
 	player.route = path
+	add_child(stage_hazards)
+	add_child(courtesy)
+	courtesy.setup(path,player)
 	player.foot_landed.connect(landing)
 	if DisplayServer.get_name() != "headless":
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
@@ -41,14 +61,28 @@ func _ready():
 	$HUD.add_child(checkpoints)
 	checkpoints.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
 	checkpoints.offset_right = -22.0
-	checkpoints.offset_left = -375.0
-	checkpoints.offset_top = 20.0
-	checkpoints.offset_bottom = 51.0
+	checkpoints.offset_left = -294.0
+	checkpoints.offset_top = 19.0
+	checkpoints.offset_bottom = 70.0
+	progress_line.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	$HUD.add_child(progress_line)
+	progress_line.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	progress_line.offset_left = -266.0
+	progress_line.offset_right = -23.0
+	progress_line.offset_top = 76.0
+	progress_line.offset_bottom = 95.0
+	progress_line.draw.connect(draw_progress)
 	update_checkpoints(0.0,false)
 	cursor.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	$HUD.add_child(cursor)
 	cursor.draw.connect(draw_cursor)
+	rear_monitor.setup($HUD,get_viewport(),font,sky)
+	var prefs := ConfigFile.new()
+	if prefs.load(VIEW_SETTINGS)==OK:
+		automatic_rear=bool(prefs.get_value("camera","automatic_rear",true))
+	player.stable_camera=not automatic_rear
 	if "--rear" in OS.get_cmdline_user_args():
+		rear_selected = true
 		$Rear.make_current()
 	if "--verify" in OS.get_cmdline_user_args():
 		call_deferred("verify")
@@ -62,25 +96,45 @@ func auto_tour():
 	toggle_tour()
 
 func update_checkpoints(meters: float, viewing: bool):
-	var section := 3 if meters>=Course.FINISH else Course.section(meters)
-	var names := PackedStringArray()
-	for i in Flyover.SECTIONS.size():
-		var icon := "●" if i==section else ("✓" if i<section else "○")
-		names.append(icon+" "+Flyover.SECTIONS[i])
-	checkpoints.text = "   /   ".join(names)
-	if viewing:
-		checkpoints.text += "\n경로 보기   %.1f / %.1f m" % [meters,Course.FINISH]
+	hud_distance_m = clampf(meters,0.0,Course.FINISH)
+	hud_is_tour = viewing
+	var section := 4 if hud_distance_m>=Course.FINISH else (3 if hud_distance_m>=float(Flyover.BOUNDARIES[3]) else Course.section(hud_distance_m))
+	var heading := "경로 보기" if viewing else "현재"
+	var stage := "완주" if section==4 else "%d/4 · %s" % [section+1,Flyover.SECTIONS[section]]
+	checkpoints.text = "%s  %.1f / %.1f m\n%s" % [heading,hud_distance_m,Course.FINISH,stage]
+	progress_line.queue_redraw()
+
+func draw_progress():
+	var left := 6.0
+	var width := progress_line.size.x-12.0
+	var height := 8.0
+	var baseline := Vector2(left,height)
+	var end := Vector2(left+width,height)
+	var accent := Color("afcbd3") if hud_is_tour else Color("f3e6b7")
+	var x := left+width*hud_distance_m/Course.FINISH
+	progress_line.draw_line(baseline,end,Color(0.04,0.06,0.07,0.82),5.0,true)
+	progress_line.draw_line(baseline,end,Color(0.82,0.84,0.83,0.52),1.4,true)
+	progress_line.draw_line(baseline,Vector2(x,height),accent,2.4,true)
+	for stop_meters in Flyover.BOUNDARIES:
+		var stop := Vector2(left+width*float(stop_meters)/Course.FINISH,height)
+		progress_line.draw_circle(stop,3.4,Color(0.08,0.11,0.13,0.96))
+		progress_line.draw_circle(stop,1.8,accent if float(stop_meters)<=hud_distance_m else Color("b8c5c7"))
+	var current := Vector2(x,height)
+	progress_line.draw_circle(current,5.3,Color("18252c"))
+	progress_line.draw_circle(current,3.5,accent)
 
 func toggle_tour():
 	if tour.active:
 		tour.close()
+		courtesy.set_survey(false)
 		player.process_mode = Node.PROCESS_MODE_INHERIT
 		player.show_current_marker()
 		update_checkpoints(distance_m,false)
 		return
-	if not player.initialized or player.phase!=player.Phase.READY or player.holding or player.return_time>0 or player.looking:
+	if not player.initialized or player.phase!=player.Phase.READY or player.holding or player.return_time>0 or player.looking or player.skid!=0 or camera_blend>0.0:
 		return
-	tour.start(distance_m,get_viewport().get_camera_3d(),self)
+	tour.start(distance_m,gameplay_camera(),self)
+	courtesy.set_survey(true)
 	player.left = false
 	player.right = false
 	player.rig.marker.hide()
@@ -100,6 +154,8 @@ func build_shoulder_stones():
 func landing(_foot,point,_normal,_supported):
 	contact_point = point
 	flash = 1.0
+	if player.steps<=2 and player.skid==0:
+		opening_feedback = 0.85
 
 func draw_cursor():
 	var screen := get_viewport().get_visible_rect()
@@ -108,6 +164,10 @@ func draw_cursor():
 	if tour.active or not player.initialized or player.looking or intro>0 or player.return_time>0:
 		return
 	var cam := get_viewport().get_camera_3d()
+	draw_slip_trace(cam)
+	if player.skid!=0:
+		draw_slip_edge(screen)
+		return
 	if flash>0 and not cam.is_position_behind(contact_point):
 		var light := Color("ffda95") if player.chain>=2 else Color("d2eddf")
 		light.a = flash*0.78
@@ -119,7 +179,7 @@ func draw_cursor():
 	var at := cam.unproject_position(player.cursor_world)
 	var valid: bool = player.preview_legal()
 	if not valid:
-		if player.preview.has("index") and player.preview.supported and player.preview.position.distance_to(player.feet[1-player.next])>player.MAX_SPAN:
+		if player.preview_too_far():
 			for side in [-1.0,1.0]:
 				var bracket := at+Vector2(side*6.0,0.0)
 				cursor.draw_line(bracket+Vector2(0,-3),bracket+Vector2(0,3),Color(0.86,0.87,0.85,0.66),1.4,true)
@@ -142,41 +202,166 @@ func draw_cursor():
 		cursor.draw_circle(bead,6,Color(0,0,0,0.66))
 		cursor.draw_circle(bead,4.5,tint)
 
-func _process(_delta):
+func _process(delta):
 	cursor.queue_redraw()
+	var monitoring: bool = automatic_rear and player.initialized and not rear_selected and not player.looking and not tour.active and not player.complete and (not player.stumble or camera_blend>0.0)
+	rear_monitor.tick(delta,monitoring,$Rear,courtesy.nearby(),rain.emitting,player.camera_roll<=0.02,camera_blend,cinematic)
 
 func _input(event):
 	if intro>0 and (event is InputEventKey or event is InputEventMouseButton):
 		intro = 0
 	if event is InputEventKey and event.pressed and not event.echo:
 		var key: Key = event.physical_keycode if event.physical_keycode else event.keycode
-		if key==KEY_F8:
+		# F8 is the Godot editor's Stop shortcut in an embedded session.
+		if key==KEY_T:
 			toggle_tour()
 			get_viewport().set_input_as_handled()
 			return
 		if tour.active:
-			match key:
-				KEY_ESCAPE: toggle_tour()
-				KEY_SPACE: tour.automatic = not tour.automatic
-				KEY_1: tour.seek(0)
-				KEY_2: tour.seek(1)
-				KEY_3: tour.seek(2)
-				KEY_END: tour.seek(3)
+			if key==KEY_ESCAPE:
+				toggle_tour()
 			get_viewport().set_input_as_handled()
 			return
 		match key:
 			KEY_ESCAPE:
 				get_tree().quit()
+			KEY_P:
+				set_automatic_rear(not automatic_rear)
+				get_viewport().set_input_as_handled()
 			KEY_V:
 				if player.looking:
 					return
-				if $Rear.current:
-					player.eyes.make_current()
-				else:
-					$Rear.make_current()
+				rear_selected = not rear_selected
+				if camera_blend<=0.0:
+					gameplay_camera().make_current()
 			KEY_R:
+				rear_monitor.reset()
+				courtesy.reset()
+				camera_blend = 0.0
+				skid_roll = 0.0
+				slip_linger = 0.0
+				opening_feedback = 0.0
+				slip_path.clear()
+				gameplay_camera().make_current()
 				started = -1.0
 				finish = -1.0
+
+func set_automatic_rear(enabled: bool) -> void:
+	automatic_rear=enabled
+	player.stable_camera=not enabled
+	if not enabled:
+		rear_monitor.reset()
+		update_cinematic(0.0)
+	var prefs:=ConfigFile.new()
+	if prefs.load(VIEW_SETTINGS)!=OK:
+		prefs.clear()
+	prefs.set_value("camera","automatic_rear",automatic_rear)
+	prefs.save(VIEW_SETTINGS)
+
+func gameplay_camera() -> Camera3D:
+	return $Rear if rear_selected else player.eyes
+
+func update_slip_trace(delta: float):
+	if player.skid == 0.0:
+		slip_linger = maxf(0.0,slip_linger-delta)
+		if slip_linger <= 0.0:
+			slip_path.clear()
+		return
+	var boot: Vector3 = player.feet[player.moving]+Vector3.UP*0.008
+	if slip_linger<0.29:
+		slip_path.clear()
+	slip_linger = 0.29
+	if slip_path.is_empty() or slip_path.back().distance_to(boot)>0.004:
+		slip_path.append(boot)
+		if slip_path.size()>8:
+			slip_path.pop_front()
+
+func draw_slip_trace(cam: Camera3D):
+	if slip_path.size()<2 or slip_linger<=0.0:
+		return
+	var warm := Color(0.91,0.80,0.64,slip_linger*2.2)
+	for i in range(1,slip_path.size()):
+		var p := slip_path[i-1]
+		var q := slip_path[i]
+		if cam.is_position_behind(p) or cam.is_position_behind(q):
+			continue
+		var a := cam.unproject_position(p)
+		var b := cam.unproject_position(q)
+		cursor.draw_line(a,b,Color(0.12,0.085,0.06,slip_linger*1.6),4.2,true)
+		cursor.draw_line(a,b,warm,1.45,true)
+		cursor.draw_circle(a+Vector2((i%3-1)*2.0,-1.0-float(i%2)),1.1,warm)
+
+func draw_slip_edge(screen: Rect2):
+	# Direction is indicated at the edge of the view, never over the target.
+	var strength := clampf(absf(player.sway),0.0,1.0)*0.24
+	for j in 7:
+		var width := 2.25
+		var x := j*width if player.skid<0 else screen.size.x-(j+1)*width
+		var accent := Color(0.52,0.32,0.20,strength*(1.0-float(j)/7.0))
+		cursor.draw_rect(Rect2(x,screen.size.y*0.22,width,screen.size.y*0.55),accent)
+
+
+func horizon_roll(cam: Camera3D) -> float:
+	var unit := cam.global_basis.orthonormalized()
+	return rad_to_deg(atan2(unit.x.y,unit.y.y))
+
+func update_cinematic(delta: float) -> void:
+	var base := gameplay_camera()
+	# Presentation never becomes the camera used for the foot aiming ray.
+	if not automatic_rear or player.camera_roll <= 0.02 or player.looking:
+		camera_blend = 0.0
+		skid_roll = 0.0
+		if cinematic.current:
+			base.make_current()
+		return
+	var active: bool = player.stumble or (player.skid != 0.0 and (rear_selected or player.skid_time>=0.09))
+	camera_blend = move_toward(camera_blend,1.0 if active else 0.0,delta/((0.27 if active else 0.36) if rear_selected else (0.57 if active else 0.55)))
+	if camera_blend <= 0.0:
+		skid_roll = 0.0
+		if cinematic.current:
+			base.make_current()
+		return
+	var t := smoothstep(0.0,1.0,camera_blend)
+	var target_roll := 0.0
+	if player.skid!=0.0:
+		# Weight, not just elapsed time: a successful catch can visibly straighten the view.
+		var load := smoothstep(0.45,0.94,absf(player.sway))
+		var entry := smoothstep(0.0,0.16,player.skid_time)
+		target_roll = -player.skid * deg_to_rad(lerpf(2.4,13.5,load)*entry) * player.camera_roll
+	elif player.stumble:
+		var f := smoothstep(0.0,0.38,player.FALL_TIME-player.return_time)
+		target_roll = -player.fall_side * deg_to_rad(lerpf(13.5,17.0,f)) * player.camera_roll
+	if not rear_selected:
+		target_roll *= 0.43 * smoothstep(0.10,0.86,camera_blend)
+	skid_roll = lerpf(skid_roll,target_roll,1.0-exp(-(11.0 if active else 10.0)*delta))
+	var theatre: Transform3D
+	var fov := base.fov
+	if rear_selected:
+		# Stay in the chosen rear view; apply roll on the presentation camera only.
+		theatre = base.global_transform
+	else:
+		# Largely behind the player, with enough horizon to make tilt legible.
+		var focus: Vector3 = player.pelvis + player.facing*Vector3(0,0.38,-0.24)
+		var wanted: Vector3 = focus + player.facing * Vector3(0.53,0.63,2.25)
+		var offset := wanted-focus
+		var obstruction: Dictionary = path.pick(focus,offset.normalized())
+		if not obstruction.is_empty():
+			var reach: float = focus.distance_to(obstruction.point)
+			if reach < offset.length():
+				wanted=focus+offset.normalized()*maxf(0.28,reach-0.13)
+		var rear := Transform3D(Basis(),wanted).looking_at(focus,Vector3.UP)
+		if wanted.distance_to(focus) < 0.68:
+			# A blocked camera keeps the presentation roll without crossing the rock.
+			rear = base.global_transform
+		theatre = base.global_transform.interpolate_with(rear,t)
+		theatre.origin += player.facing.x * sin(PI*t)*0.13 if wanted.distance_to(focus)>=0.68 else Vector3.ZERO
+		fov = lerpf(base.fov,63.0,t)
+	theatre.basis = theatre.basis * Basis(Vector3.BACK,skid_roll)
+	cinematic.global_transform = theatre
+	cinematic.fov = fov
+	cinematic.cull_mask = $Rear.cull_mask if rear_selected or t>0.59 else player.eyes.cull_mask
+	if not cinematic.current:
+		cinematic.make_current()
 
 func position_rear():
 	var center: Vector3 = player.pelvis + Vector3(0,-0.04,-0.20)
@@ -187,71 +372,98 @@ func position_rear():
 	$Rear.global_position = center + offset
 	$Rear.look_at(center)
 
+func crossing_blocks_foot(position: Vector3) -> bool:
+	return stage_hazards.blocks_foot(position)
+
 func _physics_process(delta):
 	if tour.active:
-		tour.tick(delta,Input.get_axis("ui_down","ui_up"))
+		stage_hazards.sign_animal.hide()
+		tour.tick(delta)
+		if tour.time_left<=0:
+			toggle_tour()
+			return
 		update_checkpoints(tour.position_m,true)
-		$HUD/Hint.text = "경로 테스트 · 진행 기록 없음\n↑/↓ 탐색   Space 재생/정지   1/2/3 구간   End 도착   F8 돌아가기"
+		$HUD/Hint.text = "경로 미리보기 · 진행 기록 없음\nT / Esc 돌아가기"
 		return
 	time += delta
 	flash = maxf(0,flash-5*delta)
+	opening_feedback = maxf(0.0,opening_feedback-delta)
 	fade = smoothstep(0.71,0.98,player.FALL_TIME-player.return_time) if player.stumble else maxf(0,fade-4*delta)
 	intro = maxf(0.0,intro-delta)
 	if not player.initialized:
 		return
 	var previous = distance_m
 	distance_m = clampf(-player.pelvis.z,0,Course.FINISH)
-	update_events(delta,previous,player.pelvis)
+	update_events(stage_hazards.crossing_time(delta,self),previous,player.pelvis)
+	stage_hazards.tick(delta,previous,self)
+	if distance_m<0.1 and previous>2.0:
+		courtesy.reset()
+	courtesy.tick(delta,player,distance_m)
 	update_checkpoints(Course.FINISH if player.complete else distance_m,false)
 	position_rear()
 	# Never rotate a rock underneath a planted foot or a committed preview.
 	var fixed := {}
-	for hit in player.contacts+[player.preview,player.locked]:
+	for hit in player.contacts+[player.preview,player.locked,player.queued_hit]:
 		if hit.has("index"):
 			var rock = path.stones[hit.index]
 			fixed[rock] = rock.node.basis
 	path.update_motion(time)
 	for rock in fixed:
 		rock.node.basis = fixed[rock]
+	update_slip_trace(delta)
+	update_cinematic(delta)
 	if started < 0 and (player.phase != 0 or player.holding):
 		started = time
 	if player.complete and finish < 0:
 		finish = time
-	var remaining := maxf(0.0,player.END+player.feet[1-player.next].z)
-	var key := "Q" if player.next == 0 else "E"
-	var action := key + ("  왼발 들기" if player.next == 0 else "  오른발 들기")
-	if player.holding:
-		if not player.can_step(player.next,player.preview):
-			action = "다른 곳을 조준하세요"
-		elif player.held_time < player.LIFT_TIME:
-			action = "발 드는 중"
-		else:
-			var surface := "흙길" if not player.preview.has("index") else ("불안정한 돌" if player.preview.risk>0.43 else "바위")
-			action = surface+"   ·   "+key+" 떼기"
-		if player.fatigue > 0.82:
-			action = "지지발이 지칩니다"
-		if absf(player.sway) > 0.5:
-			action = "A  왼쪽으로 버티기" if player.sway>0 else "D  오른쪽으로 버티기"
-	elif player.return_time > 0:
-		action = "넘어짐   ·   출발점으로" if player.stumble else "발 회수"
-	elif player.phase != 0:
-		action = key+"  다음 발" if player.phase == player.Phase.TRANSFER else ""
-	if player.steps>=2 and not player.stumble and absf(player.sway)<0.5 and player.fatigue<0.82:
-		# Keep alternating cues readable without cycling through phase names.
-		if player.phase==player.Phase.SWING:
-			key = "E" if player.moving==0 else "Q"
-		action = key + ("   ●" if player.holding or player.buffered>=0 else "   ○")
-	if player.wet_time_left>0:
-		action = "젖은 돌  ·  균형 회복 중   "+key
+	var action := "Q 왼발 / E 오른발"
+	if player.skid!=0:
+		action = ""
+	elif player.return_time>0:
+		action = "넘어짐" if player.stumble else "발 회수"
+	elif not player.queued_hit.is_empty():
+		action = "발 디딤 예약"
+	elif player.holding:
+		var key := "Q" if player.moving==0 else "E"
+		action = key+" 놓으면 디딤" if player.preview_legal() else "다른 돌을 조준하세요"
+	elif player.phase==player.Phase.SWING:
+		action = ""
+	elif player.wet_time_left>0:
+		action = "젖은 발 · 균형 회복 중"
 	var run_time := maxf(0,time-started) if started>=0 else 0.0
-	$HUD/Hint.text = "하산     /     %.1f m     ·     %02d:%02d     ·     %s" % [remaining,int(run_time/60),int(run_time)%60,action]
+	$HUD/Hint.text = "하산   %02d:%02d   ·   %s" % [int(run_time/60),int(run_time)%60,action]
+	if courtesy.nearby():
+		$HUD/Hint.text += "\n뒤에서 등산객이 기다립니다"
 	$HUD/Hint.modulate.a = 1.0-fade
-	if player.steps < 2:
-		$HUD/Hint.text += "\nQ / E 누른 채 조준 → 떼서 딛기     A / D 균형     Space 회수\n우클릭 둘러보기     V 시점     R 재시작     Esc 종료"
+	if player.steps<2 or opening_feedback>0.0:
+		var coach := opening_tip()
+		if not coach.is_empty():
+			$HUD/Hint.text += "\n"+coach
+		if player.steps==0:
+			$HUD/Hint.text += "\nV 시점   P 자동 시점   T 경로 보기   R 다시"
 	if player.looking or intro>0:
 		$HUD/Hint.text = ""
 	if player.complete:
 		$HUD/Hint.text = "하산 완료    /    %.1f초    ·    %d걸음      R  다시 걷기" % [finish-started,player.steps]
+
+func opening_tip() -> String:
+	if player.stumble:
+		return "다시 밟으려면 R"
+	if player.skid!=0:
+		return "발이 밀려요. 반대 방향으로 버텨보세요."
+	if opening_feedback>0.0:
+		return "안정적으로 디뎠어요. 다음 돌을 골라보세요."
+	if player.phase!=player.Phase.READY:
+		return ""
+	var chosen: int = player.preview_foot()
+	if chosen<0:
+		return "마우스를 움직여 돌 위에 발자국을 띄우세요."
+	var key := "Q 왼발" if chosen==0 else "E 오른발"
+	if player.preview.get("slide",0.0)!=0.0:
+		return "붉은 가장자리는 미끄러울 수 있어요."
+	if player.holding:
+		return key+" 키를 놓으면 디뎌요."
+	return "발자국이 보이면 "+key+" 키를 짧게 눌러 디뎌요."
 
 func verify():
 	for tick in 5:
@@ -259,6 +471,9 @@ func verify():
 	var failures := await verify_flyover()
 	failures += verify_same_stone_slope()
 	failures += await verify_quick_tap()
+	failures += await verify_free_boots()
+	failures += await verify_saved_cursor()
+	failures += verify_rear_roll()
 	var continuous := "--flow" in OS.get_cmdline_user_args()
 	var longest := 0.0
 	var max_link := 0.0
@@ -337,6 +552,12 @@ func verify():
 		if player.steps!=n+1 or player.feet[i].distance_to(top)>0.005:
 			failures+=1
 			break
+		if n in [30,90,160,210]:
+			await get_tree().process_frame
+			var live_matches: bool = not hud_is_tour and is_equal_approx(hud_distance_m,Course.FINISH if player.complete else distance_m)
+			print("Live HUD at step ",n+1,": ",hud_distance_m,"m matches player state: ",live_matches)
+			if not live_matches:
+				failures+=1
 	if not player.complete or player.impact_count!=path.steps.size() or max_link>0.434 or max_hand<0.15:
 		failures+=1
 	print("Trail ",path.stones.size()," rocks / ",player.steps," steps / max span ",longest," / failures ",failures," seconds ",finish-started)
@@ -358,22 +579,29 @@ func verify_flyover() -> int:
 	var cam_before := get_viewport().get_camera_3d()
 	var distance_before: float = distance_m
 	var toggle := InputEventKey.new()
-	toggle.physical_keycode = KEY_F8
+	toggle.physical_keycode = KEY_T
 	toggle.pressed = true
 	get_viewport().push_input(toggle)
 	for i in 10:
 		await get_tree().physics_frame
 	var passed: bool = tour.active and tour.position_m>distance_before and get_viewport().get_camera_3d()==tour
-	for i in range(1,4):
-		var key := InputEventKey.new()
-		key.physical_keycode = [KEY_1,KEY_2,KEY_3,KEY_END][i]
-		key.pressed = true
-		get_viewport().push_input(key)
+	for i in range(1,Flyover.BOUNDARIES.size()):
+		tour.seek(i)
 		passed = passed and is_equal_approx(tour.position_m,Flyover.BOUNDARIES[i])
-	get_viewport().push_input(toggle)
+		for tick in 2:
+			await get_tree().physics_frame
+		passed = passed and hud_is_tour and is_equal_approx(hud_distance_m,tour.position_m)
+	var escape := InputEventKey.new()
+	escape.physical_keycode = KEY_ESCAPE
+	escape.pressed = true
+	get_viewport().push_input(escape)
 	await get_tree().physics_frame
-	passed = passed and not tour.active and distance_m==distance_before and player.feet==feet_before and player.steps==0 and started<0 and get_viewport().get_camera_3d()==cam_before
-	print("Flyover reaches 39.2 / 72.8 / 117.6m; preserves live spawn and clock: ",passed)
+	passed = passed and not tour.active and distance_m==distance_before and player.feet==feet_before and player.steps==0 and started<0 and get_viewport().get_camera_3d()==cam_before and not hud_is_tour and is_equal_approx(hud_distance_m,distance_before)
+	get_viewport().push_input(toggle)
+	for tick in 370:
+		await get_tree().physics_frame
+	passed = passed and not tour.active and player.feet==feet_before and player.steps==0 and started<0 and get_viewport().get_camera_3d()==cam_before and not hud_is_tour and is_equal_approx(hud_distance_m,distance_before)
+	print("T survey, Esc cancel and six-second return preserve live spawn and clock: ",passed)
 	return 0 if passed else 1
 
 func verify_same_stone_slope() -> int:
@@ -395,8 +623,19 @@ func verify_same_stone_slope() -> int:
 				continue
 			player.rig.show_target(face,player.facing,true,0,path)
 			var direction: Vector2 = player.rig.marker.material_override.get_shader_parameter("downhill_uv")
+			var wrapped: ArrayMesh = player.rig.marker.mesh
+			var samples: Array = wrapped.surface_get_arrays(0)
+			var heights: PackedVector3Array = samples[Mesh.ARRAY_VERTEX]
+			var indices: PackedInt32Array = samples[Mesh.ARRAY_INDEX]
+			var lowest := INF
+			var highest := -INF
+			for vertex_index in indices:
+				lowest = minf(lowest,heights[vertex_index].y-0.014)
+				highest = maxf(highest,heights[vertex_index].y-0.014)
+			var conforming: bool = player.rig.marker.material_override.get_shader_parameter("conformed")
 			player.show_current_marker()
-			var ok: bool = signf(direction.x)==side and face.risk>center.risk
+			var ok: bool = signf(direction.x)==side and face.risk>center.risk and conforming and highest-lowest>=0.035
+			print("Target contour sampled relative heights: ",lowest," / ",highest," m")
 			print("Same stone ",idx," center/cut sole angle ",rad_to_deg(Vector3.UP.angle_to(center.normal))," / ",rad_to_deg(Vector3.UP.angle_to(face.normal)),"; signed downhill ",center.downhill," / ",face.downhill,"; cue ",direction)
 			return 0 if ok else 1
 	print("No valid comparison for center and cut side on same rock")
@@ -405,13 +644,8 @@ func verify_same_stone_slope() -> int:
 func verify_quick_tap() -> int:
 	var rock = path.stones[path.steps[0]]
 	var aim_world: Vector3 = path.top_at(rock,rock.point)
-	var cam := get_viewport().get_camera_3d()
-	var input := InputEventMouseMotion.new()
-	input.relative = (cam.unproject_position(aim_world)-cam.unproject_position(player.cursor_world))/0.6
-	get_viewport().push_input(input)
-	for tick in 2:
-		await get_tree().physics_frame
-	var valid: bool = player.preview_legal() and player.rig.marker.visible
+	var valid: bool = player.preview_legal() and player.preview_foot()==1 and player.rig.marker.visible and opening_tip().contains("E 오른발")
+	print("Default opening no mouse: center marker and E hint ",valid)
 	var key := InputEventKey.new()
 	key.physical_keycode = KEY_E
 	key.pressed = true
@@ -430,3 +664,116 @@ func verify_quick_tap() -> int:
 	for tick in 6:
 		await get_tree().physics_frame
 	return 0 if passed and player.steps==0 else 1
+
+func qa_key(k: Key, pressed := true):
+	var e := InputEventKey.new()
+	e.physical_keycode = k
+	e.pressed = pressed
+	get_viewport().push_input(e)
+
+func qa_ticks(count: int):
+	for tick in count:
+		await get_tree().physics_frame
+
+func qa_aim(p: Vector3):
+	var cam := gameplay_camera()
+	var input := InputEventMouseMotion.new()
+	input.relative = (cam.unproject_position(p)-cam.unproject_position(player.cursor_world))/0.6
+	get_viewport().push_input(input)
+
+func qa_land(foot: int, rock_id: int, repeat: bool) -> bool:
+	var stone = path.stones[rock_id]
+	var aimed := Vector3.INF
+	var opposite: Vector3 = player.feet[1-foot]
+	var previous_steps: int = player.steps
+	for span in ([0.13,0.17,0.21] if repeat else [0.0,0.08,0.14]):
+		for angle in 16:
+			var point: Vector3 = path.top_at(stone,stone.point+Vector2.from_angle(TAU*angle/16.0)*span)
+			if not point.is_finite():
+				continue
+			qa_aim(point)
+			await qa_ticks(2)
+			if player.preview.get("index",-1)==rock_id and player.can_step(foot,player.preview) and player.preview.get("slide",0.0)==0.0:
+				aimed = player.preview.position
+				break
+		if aimed.is_finite():
+			break
+	if not aimed.is_finite():
+		print("Could not find test placement, foot ",foot," repeat ",repeat)
+		return false
+	var key := KEY_E if foot==1 else KEY_Q
+	qa_key(key)
+	await qa_ticks(2)
+	var visual_ok: bool = player.holding and player.moving==foot and player.rig.marker_foot==foot
+	qa_key(key,false)
+	await qa_ticks(47)
+	return visual_ok and player.steps==previous_steps+1 and player.feet[1-foot]==opposite and player.feet[foot].distance_to(aimed)<0.006
+
+func verify_free_boots() -> int:
+	var right: bool = await qa_land(1,path.steps[0],false)
+	if right:
+		right = await qa_land(1,path.steps[0],true)
+	qa_key(KEY_R)
+	qa_key(KEY_R,false)
+	await qa_ticks(6)
+	var precondition: bool = await qa_land(1,path.steps[0],false)
+	var left := false
+	if precondition:
+		left = await qa_land(0,path.steps[1],false)
+	if left:
+		left = await qa_land(0,path.steps[1],true)
+	print("Free selected footprints: E/E ",right,"; Q/Q ",left)
+	qa_key(KEY_R)
+	qa_key(KEY_R,false)
+	await qa_ticks(6)
+	return int(not left)+int(not right)
+
+func verify_saved_cursor() -> int:
+	var cam := gameplay_camera()
+	var size := get_viewport().get_visible_rect().size
+	qa_key(KEY_E)
+	await qa_ticks(8)
+	for fraction in [Vector2(0.03,0.91),Vector2(0.96,0.93),Vector2(0.02,0.13)]:
+		var move := InputEventMouseMotion.new()
+		move.relative = (fraction*size-cam.unproject_position(player.cursor_world))/0.6
+		get_viewport().push_input(move)
+		await qa_ticks(2)
+		if not player.preview_legal():
+			break
+	var hold_point := cam.unproject_position(player.cursor_world)
+	var rejected: bool = not player.preview_legal() and player.holding
+	qa_key(KEY_E,false)
+	await qa_ticks(21)
+	var difference := hold_point.distance_to(cam.unproject_position(player.cursor_world))
+	var pinned: bool = rejected and difference<1.75 and player.steps==0
+	print("Invalid release holds aim: ",pinned,"; pixel drift ",difference)
+	qa_key(KEY_R)
+	qa_key(KEY_R,false)
+	await qa_ticks(6)
+	return 0 if pinned else 1
+
+func verify_rear_roll() -> int:
+	var bad := 0
+	rear_selected = true
+	gameplay_camera().make_current()
+	for direction in [-1.0,1.0]:
+		player.skid = direction
+		player.skid_time = 0.42
+		var rolls: Array[float] = []
+		for weight in [0.49,0.72,0.95]:
+			player.sway = direction*weight
+			for tick in 9:
+				update_cinematic(1.0/60.0)
+			rolls.append(horizon_roll(get_viewport().get_camera_3d()))
+		var valid: bool = cinematic.current and gameplay_camera()==$Rear and -direction*rolls[0]>0.7 and -direction*(rolls[2]-rolls[0])>5.0
+		player.skid = 0.0
+		player.sway = 0.0
+		for tick in 24:
+			update_cinematic(1.0/60.0)
+		valid = valid and $Rear.current and absf(horizon_roll($Rear))<0.01
+		print("Rear roll ",rolls," returns to baseline ",valid)
+		if not valid:
+			bad+=1
+	rear_selected = false
+	gameplay_camera().make_current()
+	return bad

@@ -1,0 +1,115 @@
+extends SceneTree
+
+const Course = preload("res://route.gd")
+var failures := 0
+
+func _initialize():
+	call_deferred("run")
+
+func check(value: bool, label: String):
+	print(("OK " if value else "FAIL ")+label)
+	failures += int(not value)
+
+func plant_fixture(scene, n: int):
+	var player = scene.player
+	player.reset()
+	player._initialize()
+	player.rig.sole_yaws.clear()
+	player.rig.sole_yaws.resize(2)
+	for j in [n-2,n-1]:
+		var i: int = scene.path.steps[j]
+		var stone = scene.path.stones[i]
+		var foot: int = 1-j%2
+		var point: Vector3 = scene.path.top_at(stone,stone.point)
+		var contact: Dictionary = player.contact({"index":i,"point":point})
+		check(contact.supported,"fixture actual support "+str(i))
+		player.contacts[foot] = contact
+		player.feet[foot] = contact.position
+		player.rig.soles[foot] = contact.normal
+		player.rig.sole_yaws[foot] = contact.yaw
+	player.next = 1-n%2
+	player.pelvis = (player.feet[0]+player.feet[1])*0.5+Vector3.UP*0.90
+	player.body_yaw = player.route_yaw(-player.pelvis.z)
+	player.facing = Basis(Vector3.UP,player.body_yaw)
+
+func wildlife(scene):
+	var player = scene.player
+	var event = scene.stage_hazards
+	var d: float = Course.CROSSINGS[0]
+	var slot := roundi(d/Course.SPACING)-1
+	plant_fixture(scene,slot)
+	var id: int = scene.path.steps[slot]
+	var stone = scene.path.stones[id]
+	var p: Vector3 = scene.path.top_at(stone,stone.point)
+	var point: Dictionary = player.contact({"index":id,"point":p})
+	var foot: int = player.next
+	check(player.can_step(foot,point),"wildlife step is legal without wildlife")
+	scene.crossing = -1
+	scene.distance_m = d-3.15
+	scene.update_events(0.10,d-3.3,player.pelvis)
+	event.tick(0.10,d-3.3,scene)
+	var waiting: float = event.crossing_time(1.0/60.0,scene)
+	check(scene.crossing==0 and event.wildlife_phase==1 and event.sign_animal.visible and is_zero_approx(waiting),"visible warning waits on verge until 1.35m approach")
+	scene.distance_m = d-1.22
+	var ready: float = event.crossing_time(1.0/60.0,scene)
+	check(ready>0.0,"safe approach lets deer start crossing")
+	var crossing_o: float = Course.center(d)
+	var t := clampf((p.x-crossing_o+2.4)/4.8,0.02,0.98)
+	scene.elapsed = 0.55+1.30*t
+	scene.update_events(0.0,scene.distance_m,player.pelvis)
+	event.tick(0.0,scene.distance_m,scene)
+	check(event.wildlife_phase==2 and event.blocks_foot(point.position) and not player.can_step(foot,point),"visible crossing transiently rejects only actual occupied footprint")
+	check(not event.blocks_foot(point.position+Vector3(0.65,0.0,0.0)) and not player.stumble and player.steps==0,"adjacent alignment left alone, standing player not hurt")
+	scene.elapsed = 1.87
+	scene.update_events(0.0,scene.distance_m,player.pelvis)
+	event.tick(0.0,scene.distance_m,scene)
+	check(event.wildlife_phase==0 and player.can_step(foot,point),"same landing reopens when animal moves on")
+
+func gust_sample(scene, oppose: bool) -> float:
+	plant_fixture(scene,139)
+	var p = scene.player
+	var event = scene.stage_hazards
+	event.clear()
+	scene.distance_m = 78.72
+	event.tick(1.0/60.0,78.65,scene)
+	check(event.gust_phase==1 and event.gust_side<0.0 and is_zero_approx(p.wind_pressure) and scene.rain.direction.x<0.0,
+		"leftward rain warning before any force")
+	for i in 50:
+		event.tick(1.0/60.0,scene.distance_m,scene)
+	check(event.gust_phase==2,"predictable warning ends after about 0.83s")
+	for i in 26:
+		event.tick(1.0/60.0,scene.distance_m,scene)
+	check(p.wind_pressure< -0.85 and not p.stumble and absf(p.sway)<0.01 and p.feet[0]==p.contacts[0].position and p.feet[1]==p.contacts[1].position,
+		"full gust leaves planted feet safe")
+	var idx: int = scene.path.steps[139]
+	var stone = scene.path.stones[idx]
+	p.cursor_world = scene.path.top_at(stone,stone.point)
+	p.lift_foot()
+	if oppose:
+		p.right = true
+	for i in 16:
+		event.tick(1.0/60.0,scene.distance_m,scene)
+		p.balance_foot(1.0/60.0)
+	var signed_sway: float = p.sway * event.gust_side
+	check(not p.stumble,"first gust is recoverable, not random fall")
+	return signed_sway
+
+func run():
+	var scene = load("res://player/trail/MountainTrail.tscn").instantiate()
+	root.add_child(scene)
+	scene.process_mode = Node.PROCESS_MODE_DISABLED
+	wildlife(scene)
+	var unopposed := gust_sample(scene,false)
+	var opposed := gust_sample(scene,true)
+	print("Signed held-foot sway into gust: ",unopposed," -> ",opposed)
+	check(unopposed-opposed>0.26,"opposing input materially relieves held-foot pressure")
+	var event = scene.stage_hazards
+	event.clear()
+	scene.distance_m = 91.52
+	event.tick(1.0/60.0,91.48,scene)
+	check(event.gust_phase==1 and event.gust_side>0 and scene.rain.direction.x>0,"second location mirrors direction")
+	scene.distance_m = 101.75
+	event.tick(1.0/60.0,101.72,scene)
+	check(event.gust_phase==0 and is_zero_approx(event.pressure),"gust ends before stair segment")
+	print("Stage fixture failures ",failures)
+	quit(0 if failures==0 else 1)
