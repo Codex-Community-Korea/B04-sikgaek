@@ -22,18 +22,13 @@ void fragment(){
  float flow=texture(surface,vec2((p.x+p.z)*2.1,p.y*.28)+.02*m.r).r;
  float water=wet?smoothstep(.32,.75,m.r*.41+flow*.55+N.y*.27):0.;
   float grain=dot(bump,vec3(.35,.54,.41));
- vec2 fault=abs(COLOR.rg-.5+grain*.0025);
- float dist=min(fault.x+smoothstep(.17,.41,-p.z)*.02,fault.y+smoothstep(.08,.32,-p.x)*.025);
- float seam=1.-smoothstep(.0004,.0028,dist);
- float edge=1.-smoothstep(.001,.009,dist);
- float growth=growth_bias+COLOR.b+.21*(m.r-.5)+.24*grain+.08*edge;
+ float growth=growth_bias+COLOR.b+.21*(m.r-.5)+.24*grain;
  float patch_noise=texture(surface,a*3.7).r*w.x+texture(surface,b*3.7).r*w.y+texture(surface,c*3.7).r*w.z;
  float moss=smoothstep(.52,.78,growth+.33*(patch_noise-.55))*(.35+.65*smoothstep(.05,.46,patch_noise+.16*grain));
  float tuft=clamp(.48+.52*grain+.37*(flow-.5)+.34*(m.g-.65),.0,1.);
  vec3 green=mix(vec3(.13,.17,.045),vec3(.51,.58,.19),clamp(tuft+.35*(patch_noise-.5),0.,1.));
  green=OUTPUT_IS_SRGB?green:pow(green,vec3(2.2));
  col=mix(mix(col,vec3(OUTPUT_IS_SRGB ? .55 : .26),.46)*tint.rgb,green,moss);
- col*=1.-(.59*seam+.18*edge)*(1.-moss*.75);
  water*=1.-moss*.9;
  bump*=.76+moss*.96;
 
