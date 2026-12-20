@@ -22,11 +22,11 @@ fov = 51.0
 [node name="HUD" type="CanvasLayer" parent="."]
 
 [node name="Hint" type="Label" parent="HUD"]
-offset_left = 28.0
-offset_top = 24.0
+offset_left = 22.0
+offset_top = 17.0
 theme_override_constants/outline_size = 5
 theme_override_colors/font_outline_color = Color(0.04,0.06,0.06,0.62)
-theme_override_font_sizes/font_size = 19
+theme_override_font_sizes/font_size = 16
 
 [node name="StageCues" type="PanelContainer" parent="HUD"]
 script = ExtResource("4")

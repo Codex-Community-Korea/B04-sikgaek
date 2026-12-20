@@ -4,7 +4,8 @@ var started := -1.0
 var finish := -1.0
 signal run_finished(summary: Dictionary)
 signal restart_requested
-const ENDING_PAUSE_S := 1.65
+var finish_view = preload("res://player/trail/finish_view.gd").new()
+var tutorial = preload("res://player/trail/tutorial.gd").new()
 var _ending_summary: Dictionary = {}
 var _ending_wait := 0.0
 var _ending_announced := false
@@ -17,14 +18,10 @@ var intro := 0.0
 var cursor := Control.new()
 var flash := 0.0
 var contact_point := Vector3.ZERO
-var opening_feedback := 0.0
 var fade := 0.0
 const Flyover = preload("res://player/trail/route_flyover.gd")
 var tour = Flyover.new()
-var checkpoints := Label.new()
-var progress_line := Control.new()
-var hud_distance_m := 0.0
-var hud_is_tour := false
+var progress_line = preload("res://player/trail/trail_progress.gd").new()
 var stage_hazards = preload("res://player/trail/stage_hazards.gd").new()
 var cinematic := Camera3D.new()
 const RearMonitor = preload("res://player/trail/rear_monitor.gd")
@@ -41,6 +38,7 @@ var courtesy = preload("res://player/trail/yield_hiker.gd").new()
 
 func _ready():
 	build_map()
+	add_child(finish_view)
 	build_shoulder_stones()
 	player.eyes.environment = sky
 	$Rear.environment = sky
@@ -64,31 +62,15 @@ func _ready():
 	tour.fov = 68
 	tour.far = 130.0
 	add_child(tour)
-	checkpoints.add_theme_font_override("font",font)
-	checkpoints.add_theme_font_size_override("font_size",17)
-	checkpoints.add_theme_constant_override("outline_size",5)
-	checkpoints.add_theme_color_override("font_outline_color",Color(0.02,0.04,0.04,0.88))
-	checkpoints.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	checkpoints.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	$HUD.add_child(checkpoints)
-	checkpoints.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
-	checkpoints.offset_right = -22.0
-	checkpoints.offset_left = -294.0
-	checkpoints.offset_top = 19.0
-	checkpoints.offset_bottom = 70.0
-	progress_line.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	$HUD.add_child(progress_line)
-	progress_line.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
-	progress_line.offset_left = -266.0
-	progress_line.offset_right = -23.0
-	progress_line.offset_top = 76.0
-	progress_line.offset_bottom = 95.0
-	progress_line.draw.connect(draw_progress)
+	progress_line.clock.add_theme_font_override("font",font)
 	update_checkpoints(0.0,false)
 	cursor.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	$HUD.add_child(cursor)
 	cursor.draw.connect(draw_cursor)
 	rear_monitor.setup($HUD,get_viewport(),font,sky)
+	$HUD.add_child(tutorial)
+	tutorial.setup(self,font)
 	var prefs := ConfigFile.new()
 	if prefs.load(VIEW_SETTINGS)==OK:
 		automatic_rear=bool(prefs.get_value("camera","automatic_rear",true))
@@ -108,32 +90,7 @@ func auto_tour():
 	toggle_tour()
 
 func update_checkpoints(meters: float, viewing: bool):
-	hud_distance_m = clampf(meters,0.0,Course.FINISH)
-	hud_is_tour = viewing
-	var section := 4 if hud_distance_m>=Course.FINISH else (3 if hud_distance_m>=float(Flyover.BOUNDARIES[3]) else Course.section(hud_distance_m))
-	var heading := "경로 보기" if viewing else "현재"
-	var stage := "완주" if section==4 else "%d/4 · %s" % [section+1,Flyover.SECTIONS[section]]
-	checkpoints.text = "%s  %.1f / %.1f m\n%s" % [heading,hud_distance_m,Course.FINISH,stage]
-	progress_line.queue_redraw()
-
-func draw_progress():
-	var left := 6.0
-	var width := progress_line.size.x-12.0
-	var height := 8.0
-	var baseline := Vector2(left,height)
-	var end := Vector2(left+width,height)
-	var accent := Color("afcbd3") if hud_is_tour else Color("f3e6b7")
-	var x := left+width*hud_distance_m/Course.FINISH
-	progress_line.draw_line(baseline,end,Color(0.04,0.06,0.07,0.82),5.0,true)
-	progress_line.draw_line(baseline,end,Color(0.82,0.84,0.83,0.52),1.4,true)
-	progress_line.draw_line(baseline,Vector2(x,height),accent,2.4,true)
-	for stop_meters in Flyover.BOUNDARIES:
-		var stop := Vector2(left+width*float(stop_meters)/Course.FINISH,height)
-		progress_line.draw_circle(stop,3.4,Color(0.08,0.11,0.13,0.96))
-		progress_line.draw_circle(stop,1.8,accent if float(stop_meters)<=hud_distance_m else Color("b8c5c7"))
-	var current := Vector2(x,height)
-	progress_line.draw_circle(current,5.3,Color("18252c"))
-	progress_line.draw_circle(current,3.5,accent)
+	progress_line.update_position(clampf(meters,0.0,Course.FINISH),viewing)
 
 func toggle_tour():
 	if tour.active:
@@ -166,8 +123,6 @@ func build_shoulder_stones():
 func landing(_foot,point,_normal,_supported):
 	contact_point = point
 	flash = 1.0
-	if player.steps<=2 and player.skid==0:
-		opening_feedback = 0.85
 
 func draw_cursor():
 	var screen := get_viewport().get_visible_rect()
@@ -217,8 +172,10 @@ func draw_cursor():
 		cursor.draw_circle(bead,4.5,tint)
 
 func _process(delta):
+	if finish_view.entered:
+		return
 	cursor.queue_redraw()
-	var monitoring: bool = automatic_rear and player.initialized and not rear_selected and not player.looking and not tour.active and not player.complete and (not player.stumble or camera_blend>0.0)
+	var monitoring: bool = automatic_rear and player.initialized and not rear_selected and not $Rear.current and not player.looking and not tour.active and not player.complete and (not player.stumble or camera_blend>0.0)
 	var want_rear := smoothstep(0.0,1.0,camera_blend)>=RearMonitor.MAIN_HANDOFF_AT
 	var pending_cut := monitoring and want_rear!=cinematic.current
 	rear_monitor.tick(delta,monitoring,$Rear,courtesy.nearby(),rain.emitting,player.camera_roll<=0.02,camera_blend,cinematic,pending_cut)
@@ -234,7 +191,12 @@ func _process(delta):
 		gameplay_camera().make_current()
 
 func _input(event):
-	if intro>0 and (event is InputEventKey or event is InputEventMouseButton):
+	if player.complete:
+		if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode==KEY_R:
+			request_restart()
+			get_viewport().set_input_as_handled()
+		return
+	if intro>0 and (event is InputEventKey or event is InputEventMouseButton) and event.pressed:
 		intro = 0
 	if event is InputEventKey and event.pressed and not event.echo:
 		var key: Key = event.physical_keycode if event.physical_keycode else event.keycode
@@ -266,7 +228,6 @@ func _input(event):
 				camera_blend = 0.0
 				skid_roll = 0.0
 				slip_linger = 0.0
-				opening_feedback = 0.0
 				slip_path.clear()
 				gameplay_camera().make_current()
 				clear_run_ending(true)
@@ -278,6 +239,7 @@ func _input(event):
 func use_custom_ending_ui() -> void:
 	_ending_custom_ui = true
 	if _ending_announced:
+		finish_view.layer.hide()
 		show_ending_cursor()
 
 func get_run_summary() -> Dictionary:
@@ -287,7 +249,12 @@ func get_run_summary() -> Dictionary:
 func request_restart() -> void:
 	if tour.active:
 		toggle_tour()
+	player.process_mode = Node.PROCESS_MODE_INHERIT
+	player.show()
+	courtesy.show()
+	$HUD.show()
 	player.reset()
+	player.complete = false
 	rear_monitor.reset()
 	stage_hazards.clear()
 	courtesy.reset()
@@ -295,7 +262,6 @@ func request_restart() -> void:
 	camera_blend = 0.0
 	skid_roll = 0.0
 	slip_linger = 0.0
-	opening_feedback = 0.0
 	slip_path.clear()
 	gameplay_camera().make_current()
 	started = -1.0
@@ -303,6 +269,7 @@ func request_restart() -> void:
 	restart_requested.emit()
 
 func clear_run_ending(reset_falls: bool) -> void:
+	finish_view.stop()
 	_ending_summary = {}
 	_ending_wait = 0.0
 	_ending_announced = false
@@ -315,7 +282,7 @@ func clear_run_ending(reset_falls: bool) -> void:
 		_ending_started_distance = 0.0
 
 func show_ending_cursor() -> void:
-	if _ending_custom_ui and DisplayServer.get_name() != "headless":
+	if DisplayServer.get_name() != "headless":
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 		_ending_mouse_released = true
 
@@ -326,6 +293,7 @@ func update_run_ending(delta: float) -> void:
 			clear_run_ending(true)
 		if player.stumble and not _ending_last_stumble:
 			_ending_falls += 1
+			tutorial.retired = true
 		_ending_last_stumble = player.stumble
 		return
 	if _ending_summary.is_empty():
@@ -342,12 +310,23 @@ func update_run_ending(delta: float) -> void:
 			"started_distance_m": _ending_started_distance,
 			"debug_stage": _ending_started_distance>6.0 or "--verify" in OS.get_cmdline_user_args()
 		}
-	# Keep the actual current view; no automatic pan, shake, or movement.
+	# Let the final foot settle before taking over the rig and camera.
+	if player.phase != player.Phase.READY:
+		return
 	if not _ending_announced:
+		if not finish_view.entered:
+			player.process_mode = Node.PROCESS_MODE_DISABLED
+			$HUD.hide()
+			courtesy.hide()
+			rain.hide()
+			rear_monitor.reset()
 		_ending_wait += delta
-		if _ending_wait>=ENDING_PAUSE_S:
+		finish_view.celebrate(player,_ending_wait,delta)
+		if _ending_wait>=finish_view.DURATION:
 			_ending_announced = true
 			show_ending_cursor()
+			if not _ending_custom_ui:
+				finish_view.show_result(get_run_summary())
 			run_finished.emit(get_run_summary())
 
 func set_automatic_rear(enabled: bool) -> void:
@@ -469,6 +448,15 @@ func update_cinematic(delta: float) -> void:
 		cinematic.make_current()
 
 func position_rear():
+	# A brief establishing shot at the gate keeps the first-person aiming ray intact.
+	if intro>0 and distance_m>Course.FINISH-2.0:
+		var gate := Course.slope(Vector2(Course.center(Course.GATE_DISTANCE),Course.GATE_DISTANCE))
+		$Rear.global_position = gate+Vector3(0.8,2.25,6.15)
+		$Rear.look_at(gate+Vector3.UP*1.92)
+		$Rear.make_current()
+		return
+	if $Rear.current and not rear_selected:
+		player.eyes.make_current()
 	var center: Vector3 = player.pelvis + Vector3(0,-0.04,-0.20)
 	var offset := Vector3(1.24,1.88,1.68)
 	var orbit: Vector2 = player.rear_orbit
@@ -481,6 +469,9 @@ func crossing_blocks_foot(position: Vector3) -> bool:
 	return stage_hazards.blocks_foot(position)
 
 func _physics_process(delta):
+	if finish_view.entered:
+		update_run_ending(delta)
+		return
 	if tour.active:
 		stage_hazards.sign_animal.hide()
 		tour.tick(delta)
@@ -488,11 +479,11 @@ func _physics_process(delta):
 			toggle_tour()
 			return
 		update_checkpoints(tour.position_m,true)
+		progress_line.clock.hide()
 		$HUD/Hint.text = "경로 미리보기 · 진행 기록 없음\nT / Esc 돌아가기"
 		return
 	time += delta
 	flash = maxf(0,flash-5*delta)
-	opening_feedback = maxf(0.0,opening_feedback-delta)
 	fade = smoothstep(0.71,0.98,player.FALL_TIME-player.return_time) if player.stumble else maxf(0,fade-4*delta)
 	intro = maxf(0.0,intro-delta)
 	if not player.initialized:
@@ -522,57 +513,11 @@ func _physics_process(delta):
 		started = time
 		_ending_started_distance = distance_m
 	update_run_ending(delta)
-	var action := "Q 왼발 / E 오른발"
-	if player.skid!=0:
-		action = ""
-	elif player.return_time>0:
-		action = "넘어짐" if player.stumble else "발 회수"
-	elif not player.queued_hit.is_empty():
-		action = "발 디딤 예약"
-	elif player.holding:
-		var key := "Q" if player.moving==0 else "E"
-		action = key+" 놓으면 디딤" if player.preview_legal() else "다른 돌을 조준하세요"
-	elif player.phase==player.Phase.SWING:
-		action = ""
-	elif player.wet_time_left>0:
-		action = "젖은 발 · 균형 회복 중"
-	var run_time := maxf(0,time-started) if started>=0 else 0.0
-	$HUD/Hint.text = "하산   %02d:%02d   ·   %s" % [int(run_time/60),int(run_time)%60,action]
-	$HUD/Hint.modulate.a = 1.0-fade
-	if player.steps<2 or opening_feedback>0.0:
-		var coach := opening_tip()
-		if not coach.is_empty():
-			$HUD/Hint.text += "\n"+coach
-		if player.steps==0:
-			$HUD/Hint.text += "\nV 시점   P 자동 시점   T 경로 보기   R 다시"
-	if player.looking or intro>0:
-		$HUD/Hint.text = ""
-	if player.complete:
-		if _ending_custom_ui:
-			$HUD/Hint.text = ""
-		elif not _ending_announced:
-			$HUD/Hint.text = ""
-		else:
-			$HUD/Hint.text = "하산 완료\n%.1f초   ·   %d걸음\nR  다시 걷기" % [_ending_summary.elapsed_seconds,_ending_summary.steps]
-
-func opening_tip() -> String:
-	if player.stumble:
-		return "다시 밟으려면 R"
-	if player.skid!=0:
-		return "발이 밀려요. 반대 방향으로 버텨보세요."
-	if opening_feedback>0.0:
-		return "안정적으로 디뎠어요. 다음 돌을 골라보세요."
-	if player.phase!=player.Phase.READY:
-		return ""
-	var chosen: int = player.preview_foot()
-	if chosen<0:
-		return "마우스를 움직여 돌 위에 발자국을 띄우세요."
-	var key := "Q 왼발" if chosen==0 else "E 오른발"
-	if player.preview.get("slide",0.0)!=0.0:
-		return "붉은 가장자리는 미끄러울 수 있어요."
-	if player.holding:
-		return key+" 키를 놓으면 디뎌요."
-	return "발자국이 보이면 "+key+" 키를 짧게 눌러 디뎌요."
+	$HUD/Hint.text = ""
+	if player.complete or player.looking or intro>0 or started<0:
+		progress_line.clock.hide()
+		return
+	progress_line.show_time(int(maxf(0,time-started)))
 
 func verify():
 	for tick in 5:
@@ -665,8 +610,8 @@ func verify():
 			break
 		if n in [30,90,160,210]:
 			await get_tree().process_frame
-			var live_matches: bool = not hud_is_tour and is_equal_approx(hud_distance_m,Course.FINISH if player.complete else distance_m)
-			print("Live HUD at step ",n+1,": ",hud_distance_m,"m matches player state: ",live_matches)
+			var live_matches: bool = not progress_line.viewing and is_equal_approx(progress_line.meters,Course.FINISH if player.complete else distance_m)
+			print("Live HUD at step ",n+1,": ",progress_line.meters,"m matches player state: ",live_matches)
 			if not live_matches:
 				failures+=1
 	if not player.complete or player.impact_count!=path.steps.size() or max_link>0.434 or max_hand<0.15:
@@ -678,7 +623,7 @@ func verify():
 		failures += 1
 	for tick in 142:
 		await get_tree().physics_frame
-	if ending_calls.size()!=1 or get_run_summary()!=result or not $HUD/Hint.text.begins_with("하산 완료"):
+	if ending_calls.size()!=1 or get_run_summary()!=result or not finish_view.layer.visible or finish_view.heading.text!="클리어!":
 		failures += 1
 	if not ending_calls.is_empty():
 		ending_calls[0]["steps"] = -5
@@ -713,17 +658,17 @@ func verify_flyover() -> int:
 		passed = passed and is_equal_approx(tour.position_m,Flyover.BOUNDARIES[i])
 		for tick in 2:
 			await get_tree().physics_frame
-		passed = passed and hud_is_tour and is_equal_approx(hud_distance_m,tour.position_m)
+		passed = passed and progress_line.viewing and is_equal_approx(progress_line.meters,tour.position_m)
 	var escape := InputEventKey.new()
 	escape.physical_keycode = KEY_ESCAPE
 	escape.pressed = true
 	get_viewport().push_input(escape)
 	await get_tree().physics_frame
-	passed = passed and not tour.active and distance_m==distance_before and player.feet==feet_before and player.steps==0 and started<0 and get_viewport().get_camera_3d()==cam_before and not hud_is_tour and is_equal_approx(hud_distance_m,distance_before)
+	passed = passed and not tour.active and distance_m==distance_before and player.feet==feet_before and player.steps==0 and started<0 and get_viewport().get_camera_3d()==cam_before and not progress_line.viewing and is_equal_approx(progress_line.meters,distance_before)
 	get_viewport().push_input(toggle)
 	for tick in 370:
 		await get_tree().physics_frame
-	passed = passed and not tour.active and player.feet==feet_before and player.steps==0 and started<0 and get_viewport().get_camera_3d()==cam_before and not hud_is_tour and is_equal_approx(hud_distance_m,distance_before)
+	passed = passed and not tour.active and player.feet==feet_before and player.steps==0 and started<0 and get_viewport().get_camera_3d()==cam_before and not progress_line.viewing and is_equal_approx(progress_line.meters,distance_before)
 	print("T survey, Esc cancel and six-second return preserve live spawn and clock: ",passed)
 	return 0 if passed else 1
 
@@ -767,7 +712,7 @@ func verify_same_stone_slope() -> int:
 func verify_quick_tap() -> int:
 	var rock = path.stones[path.steps[0]]
 	var aim_world: Vector3 = path.top_at(rock,rock.point)
-	var valid: bool = player.preview_legal() and player.preview_foot()==1 and player.rig.marker.visible and opening_tip().contains("E 오른발")
+	var valid: bool = player.preview_legal() and player.preview_foot()==1 and player.rig.marker.visible and tutorial.current_key()=="E"
 	print("Default opening no mouse: center marker and E hint ",valid)
 	var key := InputEventKey.new()
 	key.physical_keycode = KEY_E

@@ -59,6 +59,7 @@ var storm_brace := 0.0
 var balance_arms := 0.0
 var balance_wrists := 0.0
 var balance_side := 0.0
+var victory := 0.0
 
 # Rounded volumes and tapered sleeves keep joint silhouettes continuous.
 func oval(parent, size: Vector3, color, at, layer := 1):
@@ -146,6 +147,7 @@ func _ready():
 	marker.hide()
 
 func reset_pose():
+	victory = 0.0
 	pelvic_yaw = 0.0
 	counter = 0.0
 	balance = 0.0
@@ -337,6 +339,11 @@ func pose_arm(i: int, side: int, chest: Basis, facing: Basis, pelvis: Vector3, l
 	# Two grounded boots: tuck the arms in low rather than flailing.
 	upper = upper.lerp(Vector3(side*0.047,-0.28,-0.070),storm_brace)
 	lower = lower.lerp(Vector3(-side*0.092,-0.115,-0.218),storm_brace)
+	if victory > 0:
+		var arc := victory*PI
+		upper = upper.lerp(Vector3(side*0.18,0.25,-0.07+0.07*reach),victory)
+		upper.x += side*0.21*sin(arc)
+		lower = lower.lerp(Vector3(side*0.06,0.27,-0.04+0.08*reach),victory)
 	var elbow := shoulder + facing * upper.normalized()*0.30
 	var wrist := elbow + facing * lower.normalized()*0.28
 	var arm = arms[i]
@@ -344,6 +351,7 @@ func pose_arm(i: int, side: int, chest: Basis, facing: Basis, pelvis: Vector3, l
 	segment(arm[1],elbow,wrist,facing.x)
 	var glove := Vector3(-0.62+lift*0.21+reach*0.13,side*(0.29-0.18*balance),side*(0.5-0.24*balance))
 	glove = glove.lerp(Vector3(0.72 if first else 0.49,-side*0.24,side*0.94),catch_weight)
+	glove = glove.lerp(Vector3(1.35,-side*0.85,side*0.32),victory)
 	arm[2].global_transform = Transform3D(facing*Basis.from_euler(glove),wrist)
 	arm[3].global_position = elbow
 	arm[4].global_position = wrist

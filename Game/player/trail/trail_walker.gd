@@ -1,5 +1,7 @@
 extends "res://player/walker.gd"
 
+signal balance_recovered(skid_direction: float)
+
 const Course = preload("res://route.gd")
 const MAX_SPAN := 1.04
 const END := Course.COUNT*Course.SPACING
@@ -114,7 +116,10 @@ func reset():
 	step_turn = 0.0
 	facing = Basis.IDENTITY
 	eyes.fov = 72
-	get_parent().started = -1.0
+	# A fall respawns the walker within the same timed run. Explicit restarts
+	# clear both the clock and the fall count in the trail controller.
+	if not stumble:
+		get_parent().started = -1.0
 	get_parent().finish = -1.0
 	holding = false
 	last_foot_frame = -1
@@ -242,7 +247,13 @@ func terrain(origin: Vector3, ray: Vector3) -> Dictionary:
 		if candidate != null and -candidate.z >= d0-0.00001 and -candidate.z <= d0+0.50001:
 			point = candidate
 			break
-	if point == null or (not hit.is_empty() and origin.distance_to(hit.point) <= origin.distance_to(point)):
+	var slab := Course.pick_gate_paving(origin,ray)
+	var soil_distance := INF if point==null else origin.distance_squared_to(point)
+	var rock_distance := INF if hit.is_empty() else origin.distance_squared_to(hit.point)
+	if slab.is_finite() and origin.distance_squared_to(slab)<minf(soil_distance,rock_distance):
+		return {"position":slab,"normal":Vector3.UP,"supported":true,"risk":0.0,"wet":false,
+			"slide":0.0,"yaw":0.0,"sound_surface":"rock"}
+	if rock_distance<=soil_distance:
 		return contact(hit)
 	# Soil and the sides of outcrops cannot support a landing.
 	return {"position":point,"normal":normal,"supported":false}
@@ -285,7 +296,8 @@ func preview_too_far() -> bool:
 func show_current_marker():
 	var shoe_yaw: float = preview.get("yaw",body_yaw)
 	var foot := preview_foot()
-	rig.show_target(preview,Basis(Vector3.UP,shoe_yaw),foot>=0 and preview.has("index"),foot,route)
+	# The rig uses its flat footprint on the gate paving and wraps indexed rocks.
+	rig.show_target(preview,Basis(Vector3.UP,shoe_yaw),foot>=0,foot,route)
 
 func gameplay_camera() -> Camera3D:
 	return get_parent().gameplay_camera() if get_parent().has_method("gameplay_camera") else get_viewport().get_camera_3d()
@@ -563,6 +575,13 @@ func settle(delta: float):
 		need_target = not rejected_aim_uv.is_finite()
 		fatigue *= 0.35
 
+func through_gate() -> bool:
+	var center := Course.center(Course.GATE_DISTANCE)
+	for foot in feet:
+		if -foot.z < Course.GATE_DISTANCE or absf(foot.x-center)>Course.GATE_HALF_WIDTH:
+			return false
+	return true
+
 func catch_balance(delta: float):
 	skid_time += delta
 	var counter := (int(left)-int(right))*skid
@@ -573,9 +592,10 @@ func catch_balance(delta: float):
 	var lean := facing*Vector3(sway*0.16,-absf(sway)*0.075,0)
 	pelvis = fit(pelvis.lerp(end_body+lean,1.0-exp(-15.0*delta)))
 	if sway*skid<=0.18:
+		balance_recovered.emit(skid)
 		skid = 0.0
 		need_target = true
-		complete = -maxf(feet[0].z,feet[1].z) >= END-0.20
+		complete = through_gate()
 	elif absf(sway)>=1:
 		skid = 0.0
 		withdraw(true)
@@ -678,7 +698,7 @@ func _begin(state: Phase):
 		var center := support.lerp(feet[moving],0.72-0.12*stretch)
 		center.y = feet[moving].y+0.91
 		end_body = fit(center)
-		complete = skid==0 and -maxf(feet[0].z,feet[1].z) >= END-0.20
+		complete = skid==0 and through_gate()
 		_aim()
 	elif state == Phase.READY:
 		# Transfer already exposed the next target. Keep its exact world hit.

@@ -19,6 +19,14 @@ func run():
 		await physics_frame
 	stage.intro = 0.0
 	stage.set_physics_process(false)
+	var bar = stage.progress_line
+	gate(stage.get_node("HUD/Hint").text.is_empty(),"No opening shortcut list")
+	gate(not bar.clock.visible,"Clock hidden before first step")
+	bar.show_time(125)
+	var clock_rect: Rect2 = bar.clock.get_global_rect()
+	gate(bar.clock.visible and bar.clock.text=="02:05" and clock_rect.position.x==bar.position.x and clock_rect.position.y>0 and clock_rect.end.y<bar.position.y,"Clock above route icons")
+	bar.clock.hide()
+	gate(bar.position.x<40 and bar.position.y>root.size.y*0.65 and bar.get_rect().end.x<root.size.x*0.60,"Route icons on bottom left")
 	var panel = stage.get_node("HUD/StageCues")
 	panel.set_process(false)
 	panel.captions_enabled = true
@@ -31,12 +39,14 @@ func run():
 		await process_frame
 		panel._process(0.016)
 		gate(panel.visible and panel.label.text.begins_with(expected[i]), "Approach cue %d" % (i+1))
-		gate(stage.checkpoints.text.contains("%d/4" % (i+1)), "Progress label %d/4" % (i+1))
+		gate(bar.section==i and is_equal_approx(bar.meters,stops[i]), "Current section icon %d" % (i+1))
 		gate(panel.position.x>=8.0 and panel.position.x+panel.size.x<=float(panel.get_viewport_rect().size.x)-8.0 and panel.position.y>=100.0, "Cue clear of edges and stage HUD")
 		panel._process(3.3)
 		gate(not panel.visible, "Disappears after 3.2s")
 		panel._process(0.016)
 		gate(not panel.visible, "Does not repeat on standstill")
+	stage.update_checkpoints(bar.STOPS[-1],false)
+	gate(bar.section==4,"Flag at route finish")
 	var hazards = stage.get("stage_hazards")
 	if hazards != null:
 		hazards.gust_phase = 1
