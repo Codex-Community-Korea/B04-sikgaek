@@ -12,6 +12,4 @@
 
 Kevin Boucher의 [Footsteps, forest floor, leaves etc 1](https://www.zapsplat.com/music/footsteps-forest-floor-leaves-etc-1/)을 사용했다. ZapSplat의 해당 음원 페이지에 표시된 라이선스는 [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)이다. 원본 스테레오 MP3를 구간별로 분리해 모노 WAV로 변환했다. Codex로 22개 파일의 디코딩과 구간표 대조를 수행했다. 게임 내 재생과 음량 균형은 미검증 상태다.
 
-## 기타 음향 작업 현황
-
-로컬 sound-work 폴더의 MP3 후보 58개는 이번 커밋에서 제외했다. 바위·미끄러짐·낙상, 의류·나뭇가지, 숲·날씨, 동물, 호흡·비명, 버스 엔진음 등은 최종 선별과 개별 출처·라이선스 확인이 필요하다. 선별 후 무음과 음량을 조정하고 필요한 환경음은 루프를 점검한다. 위 CC0 표기는 이 폴더의 발소리 원본에만 해당한다.
+기타 음향은 [1~7차 사용 안내](../README.md)와 [개별 출처표](../CREDITS.md)를 참고한다. 위 CC0 표기는 이 폴더의 발소리 원본에 해당한다.
